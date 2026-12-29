@@ -2,6 +2,7 @@
 // Licensed under GPLv2 or any later version
 // Refer to the license.txt file included.
 
+#include <array>
 #include <clocale>
 #include <cstdlib>
 #include <iostream>
@@ -100,7 +101,6 @@
 #include "core/hle/service/nfc/nfc.h"
 #include "core/loader/loader.h"
 #include "core/movie.h"
-#include "core/savestate.h"
 #include "core/system_titles.h"
 #include "input_common/main.h"
 #include "ui_main.h"
@@ -353,7 +353,6 @@ GMainWindow::GMainWindow(Core::System& system_)
     InitializeWidgets();
     InitializeDebugWidgets();
     InitializeRecentFileMenuActions();
-    InitializeSaveStateMenuActions();
     InitializeHotkeys();
 #if ENABLE_QT_UPDATER
     ShowUpdaterWidgets();
@@ -698,38 +697,6 @@ void GMainWindow::InitializeRecentFileMenuActions() {
     UpdateRecentFiles();
 }
 
-void GMainWindow::InitializeSaveStateMenuActions() {
-    for (u32 i = 0; i < Core::SaveStateSlotCount; ++i) {
-        actions_load_state[i] = new QAction(this);
-        actions_load_state[i]->setData(i + 1);
-        connect(actions_load_state[i], &QAction::triggered, this, &GMainWindow::OnLoadState);
-        ui->menu_Load_State->addAction(actions_load_state[i]);
-
-        actions_save_state[i] = new QAction(this);
-        actions_save_state[i]->setData(i + 1);
-        connect(actions_save_state[i], &QAction::triggered, this, &GMainWindow::OnSaveState);
-        ui->menu_Save_State->addAction(actions_save_state[i]);
-    }
-
-    connect(ui->action_Load_from_Newest_Slot, &QAction::triggered, this, [this] {
-        UpdateSaveStates();
-        if (newest_slot != 0) {
-            actions_load_state[newest_slot - 1]->trigger();
-        }
-    });
-    connect(ui->action_Save_to_Oldest_Slot, &QAction::triggered, this, [this] {
-        UpdateSaveStates();
-        actions_save_state[oldest_slot - 1]->trigger();
-    });
-
-    connect(ui->menu_Load_State->menuAction(), &QAction::hovered, this,
-            &GMainWindow::UpdateSaveStates);
-    connect(ui->menu_Save_State->menuAction(), &QAction::hovered, this,
-            &GMainWindow::UpdateSaveStates);
-
-    UpdateSaveStates();
-}
-
 void GMainWindow::InitializeHotkeys() {
     hotkey_registry.LoadHotkeys();
 
@@ -762,8 +729,6 @@ void GMainWindow::InitializeHotkeys() {
     link_action_shortcut(ui->action_Screen_Layout_Upright_Screens,
                          QStringLiteral("Rotate Screens Upright"));
     link_action_shortcut(ui->action_Advance_Frame, QStringLiteral("Advance Frame"));
-    link_action_shortcut(ui->action_Load_from_Newest_Slot, QStringLiteral("Load from Newest Slot"));
-    link_action_shortcut(ui->action_Save_to_Oldest_Slot, QStringLiteral("Save to Oldest Slot"));
     link_action_shortcut(ui->action_View_Lobby,
                          QStringLiteral("Multiplayer Browse Public Game Lobby"));
     link_action_shortcut(ui->action_Start_Room, QStringLiteral("Multiplayer Create Room"));
@@ -1672,8 +1637,6 @@ void GMainWindow::ShutdownGame() {
     game_fps_label->setVisible(false);
     emu_frametime_label->setVisible(false);
 
-    UpdateSaveStates();
-
     emulation_running = false;
 
 #if ENABLE_QT_UDPATER
@@ -1726,68 +1689,6 @@ void GMainWindow::UpdateRecentFiles() {
 
     // Enable the recent files menu if the list isn't empty
     ui->menu_recent_files->setEnabled(num_recent_files != 0);
-}
-
-void GMainWindow::UpdateSaveStates() {
-    if (!system.IsPoweredOn()) {
-        ui->menu_Load_State->setEnabled(false);
-        ui->menu_Save_State->setEnabled(false);
-        return;
-    }
-
-    ui->menu_Load_State->setEnabled(true);
-    ui->menu_Save_State->setEnabled(true);
-    ui->action_Load_from_Newest_Slot->setEnabled(false);
-
-    oldest_slot = newest_slot = 0;
-    oldest_slot_time = std::numeric_limits<u64>::max();
-    newest_slot_time = 0;
-
-    u64 title_id;
-    if (system.GetAppLoader().ReadProgramId(title_id) != Loader::ResultStatus::Success) {
-        return;
-    }
-    auto savestates = Core::ListSaveStates(title_id, movie.GetCurrentMovieID());
-    for (u32 i = 0; i < Core::SaveStateSlotCount; ++i) {
-        actions_load_state[i]->setEnabled(false);
-        actions_load_state[i]->setText(tr("Slot %1").arg(i + 1));
-        actions_save_state[i]->setText(tr("Slot %1").arg(i + 1));
-    }
-    for (const auto& savestate : savestates) {
-        const bool display_name =
-            savestate.status == Core::SaveStateInfo::ValidationStatus::RevisionDismatch &&
-            !savestate.build_name.empty();
-        const auto text =
-            tr("Slot %1 - %2 %3")
-                .arg(savestate.slot)
-                .arg(QDateTime::fromSecsSinceEpoch(savestate.time)
-                         .toString(QStringLiteral("yyyy-MM-dd hh:mm:ss")))
-                .arg(display_name ? QString::fromStdString(savestate.build_name) : QLatin1String())
-                .trimmed();
-
-        actions_load_state[savestate.slot - 1]->setEnabled(true);
-        actions_load_state[savestate.slot - 1]->setText(text);
-        actions_save_state[savestate.slot - 1]->setText(text);
-
-        ui->action_Load_from_Newest_Slot->setEnabled(true);
-
-        if (savestate.time > newest_slot_time) {
-            newest_slot = savestate.slot;
-            newest_slot_time = savestate.time;
-        }
-        if (savestate.time < oldest_slot_time) {
-            oldest_slot = savestate.slot;
-            oldest_slot_time = savestate.time;
-        }
-    }
-    for (u32 i = 0; i < Core::SaveStateSlotCount; ++i) {
-        if (!actions_load_state[i]->isEnabled()) {
-            // Prefer empty slot
-            oldest_slot = i + 1;
-            oldest_slot_time = 0;
-            break;
-        }
-    }
 }
 
 void GMainWindow::OnGameListLoadFile(QString game_path) {
@@ -2437,7 +2338,6 @@ void GMainWindow::OnStartGame() {
     Common::Linux::StartGamemode();
 #endif
 
-    UpdateSaveStates();
     UpdateStatusButtons();
 }
 
@@ -2671,31 +2571,6 @@ void GMainWindow::TriggerSwapScreens() {
 
 void GMainWindow::TriggerRotateScreens() {
     ui->action_Screen_Layout_Upright_Screens->trigger();
-}
-
-void GMainWindow::OnSaveState() {
-    QAction* action = qobject_cast<QAction*>(sender());
-    ASSERT(action);
-
-    system.SendSignal(Core::System::Signal::Save, action->data().toUInt());
-    system.frame_limiter.AdvanceFrame();
-    newest_slot = action->data().toUInt();
-}
-
-void GMainWindow::OnLoadState() {
-    QAction* action = qobject_cast<QAction*>(sender());
-    ASSERT(action);
-
-    if (UISettings::values.save_state_warning) {
-        QMessageBox::warning(this, tr("Savestates"),
-                             tr("Warning: Savestates are NOT a replacement for in-game saves, "
-                                "and are not meant to be reliable.\n\nUse at your own risk!"));
-        UISettings::values.save_state_warning = false;
-        config->Save();
-    }
-
-    system.SendSignal(Core::System::Signal::Load, action->data().toUInt());
-    system.frame_limiter.AdvanceFrame();
 }
 
 void GMainWindow::OnConfigure() {

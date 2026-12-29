@@ -4,7 +4,6 @@
 
 #pragma once
 
-#include <array>
 #include <memory>
 #include <vector>
 #include <QMainWindow>
@@ -13,7 +12,6 @@
 #include <QTimer>
 #include <QTranslator>
 #include "core/core.h"
-#include "core/savestate.h"
 #include "lime_qt/compatibility_list.h"
 #include "lime_qt/hotkeys.h"
 
@@ -145,7 +143,6 @@ private:
     void InitializeWidgets();
     void InitializeDebugWidgets();
     void InitializeRecentFileMenuActions();
-    void InitializeSaveStateMenuActions();
 
     void SetDefaultUIGeometry();
     void SyncMenuUISettings();
@@ -196,7 +193,6 @@ private:
      */
     void UpdateRecentFiles();
 
-    void UpdateSaveStates();
 
     /**
      * If the emulation is running,
@@ -233,8 +229,6 @@ private slots:
     void OnPauseGame();
     void OnPauseContinueGame();
     void OnStopGame();
-    void OnSaveState();
-    void OnLoadState();
     /// Called whenever a user selects a game in the game list widget.
     void OnGameListLoadFile(QString game_path);
     void OnGameListOpenFolder(u64 program_id, GameListOpenTarget target);
@@ -407,13 +401,6 @@ private:
     bool defer_update_prompt = false;
 
     QAction* actions_recent_files[max_recent_files_item];
-    std::array<QAction*, Core::SaveStateSlotCount> actions_load_state;
-    std::array<QAction*, Core::SaveStateSlotCount> actions_save_state;
-
-    u32 oldest_slot;
-    u64 oldest_slot_time;
-    u32 newest_slot;
-    u64 newest_slot_time;
 
     // Secondary window actions
     QAction* action_secondary_fullscreen;
