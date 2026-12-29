@@ -2,6 +2,9 @@
 // Licensed under GPLv2 or any later version
 // Refer to the license.txt file included.
 
+#include <algorithm>
+#include <cstring>
+#include <cryptopp/sha.h>
 #include "common/alignment.h"
 #include "common/logging/log.h"
 #include "common/scope_exit.h"
@@ -1529,6 +1532,155 @@ std::tuple<VAddr, u32> CROHelper::GetExecutablePages() const {
         }
     }
     return std::make_tuple(0, 0);
+}
+
+// Check common backing for the loader's mapping and its original buffer. Read in blocks across
+// VMA boundaries without falling back to MemorySystem's unmapped reads, which return zeroes.
+template <typename Visit>
+static bool VisitTraceMapping(const Kernel::VMManager& vm, const Core::CroRevision& revision,
+                              VAddr address, u32 size, bool require_execute, Visit visit) {
+    const auto module = revision.module_address;
+    const auto source = revision.source_address;
+    const u64 end = u64{address} + size;
+    if (size == 0 || !vm.page_table || address < module ||
+        end > u64{module} + revision.mapped_size ||
+        u64{module} + revision.mapped_size > Kernel::VMManager::MAX_ADDRESS ||
+        u64{source} + revision.mapped_size > Kernel::VMManager::MAX_ADDRESS) {
+        return false;
+    }
+
+    for (u32 cursor = address; cursor < end;) {
+        const auto target = vm.FindVMA(cursor);
+        if (target == vm.vma_map.end() || target->second.type != Kernel::VMAType::BackingMemory ||
+            target->second.meminfo_state != Kernel::MemoryState::AliasCode ||
+            (target->second.permissions != Kernel::VMAPermission::ReadExecute &&
+             (require_execute || target->second.permissions != Kernel::VMAPermission::Read))) {
+            return false;
+        }
+        const auto& vma = target->second;
+        const u32 offset = cursor - vma.base;
+        const auto* backing = vma.backing_memory.GetPtr();
+        u32 length = std::min<u32>(static_cast<u32>(end) - cursor, vma.size - offset);
+        if (!backing || length == 0 || u64{offset} + length > vma.backing_memory.GetSize()) {
+            return false;
+        }
+        if (source != module) {
+            const u32 original_addr = source + (cursor - module);
+            const auto original = vm.FindVMA(original_addr);
+            if (original == vm.vma_map.end() ||
+                original->second.type != Kernel::VMAType::BackingMemory ||
+                original->second.meminfo_state != Kernel::MemoryState::Locked ||
+                original->second.permissions != Kernel::VMAPermission::None ||
+                !original->second.backing_memory) {
+                return false;
+            }
+            const u32 original_offset = original_addr - original->second.base;
+            length = std::min(length, original->second.size - original_offset);
+            if (length == 0 ||
+                u64{original_offset} + length > original->second.backing_memory.GetSize() ||
+                backing + offset != original->second.backing_memory.GetPtr() + original_offset) {
+                return false;
+            }
+        }
+        const auto& table = *vm.page_table;
+        const auto& pointers = vm.page_table->GetPointerArray();
+        for (u32 page = Common::AlignDown(cursor, Memory::LIME3DS_PAGE_SIZE);
+             page < cursor + length; page += Memory::LIME3DS_PAGE_SIZE) {
+            const u32 index = page >> Memory::LIME3DS_PAGE_BITS;
+            if (table.attributes[index] != Memory::PageType::Memory ||
+                pointers[index] != backing + (page - vma.base)) {
+                return false;
+            }
+        }
+        visit(backing + offset, length);
+        cursor += length;
+    }
+    return true;
+}
+
+template <typename T>
+static bool ReadTraceObject(const Kernel::VMManager& vm, const Core::CroRevision& revision,
+                            VAddr address, T& object) {
+    auto* bytes = reinterpret_cast<u8*>(&object);
+    return VisitTraceMapping(vm, revision, address, sizeof(object), false,
+                             [&](const u8* data, u32 size) {
+                                 std::memcpy(bytes, data, size);
+                                 bytes += size;
+                             });
+}
+
+std::optional<Core::CroRevision> CROHelper::ReadTraceInput(VAddr source_address,
+                                                         u32 mapped_size) const {
+    Core::CroRevision revision{};
+    revision.source_address = source_address;
+    revision.module_address = module_address;
+    revision.mapped_size = mapped_size;
+
+    std::array<u32_le, Fix0Barrier> header;
+    if (mapped_size < CRO_HEADER_SIZE ||
+        !ReadTraceObject(process.vm_manager, revision, Field(Magic), header)) {
+        return std::nullopt;
+    }
+    const u32 file_size = header[FileSize];
+    if (file_size < CRO_HEADER_SIZE || file_size > mapped_size) {
+        return std::nullopt;
+    }
+    revision.file_size = file_size;
+
+    CryptoPP::SHA256 hash;
+    if (!VisitTraceMapping(process.vm_manager, revision, module_address, file_size, false,
+                           [&](const u8* data, u32 size) { hash.Update(data, size); })) {
+        return std::nullopt;
+    }
+    hash.Final(revision.file_sha256.data());
+    return revision;
+}
+
+bool CROHelper::ReadTraceCode(Core::CroRevision& revision) const {
+    if (revision.module_address != module_address || revision.mapped_size < CRO_HEADER_SIZE ||
+        revision.file_size < CRO_HEADER_SIZE ||
+        !VisitTraceMapping(process.vm_manager, revision, module_address, revision.mapped_size,
+                           false, [](const u8*, u32) {})) {
+        return false;
+    }
+    std::array<u32_le, Fix0Barrier> header;
+    if (!ReadTraceObject(process.vm_manager, revision, Field(Magic), header) ||
+        (header[Magic] != MAGIC_CRO0 && header[Magic] != MAGIC_FIXD) ||
+        header[FileSize] != revision.file_size || header[FixedSize] != revision.mapped_size) {
+        return false;
+    }
+
+    const u32 table = header[SegmentTableOffset];
+    const u32 segment_count = header[SegmentNum];
+    const u64 image_end = u64{module_address} + std::min(revision.file_size, revision.mapped_size);
+    if (u64{table} < u64{module_address} + CRO_HEADER_SIZE ||
+        u64{table} + u64{segment_count} * sizeof(SegmentEntry) > image_end) {
+        return false;
+    }
+    for (u32 i = 0; i < segment_count; ++i) {
+        SegmentEntry entry;
+        if (!ReadTraceObject(process.vm_manager, revision,
+                             table + i * static_cast<u32>(sizeof(entry)), entry)) {
+            return false;
+        }
+        if (entry.type != SegmentType::Code || entry.size == 0) {
+            continue;
+        }
+        if (u64{entry.offset} < u64{module_address} + CRO_HEADER_SIZE ||
+            u64{entry.offset} + entry.size > image_end) {
+            return false;
+        }
+        CryptoPP::SHA256 hash;
+        if (!VisitTraceMapping(process.vm_manager, revision, entry.offset, entry.size, true,
+                               [&](const u8* data, u32 size) { hash.Update(data, size); })) {
+            return false;
+        }
+        revision.code_address = entry.offset;
+        revision.code_size = entry.size;
+        hash.Final(revision.code_sha256.data());
+        return true;
+    }
+    return false;
 }
 
 } // namespace Service::LDR

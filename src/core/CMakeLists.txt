@@ -1,6 +1,12 @@
 add_library(lime_core STATIC
     3ds.h
     arm/arm_interface.h
+    arm/cpu_write_trace.cpp
+    arm/cpu_write_trace.h
+    arm/cro_trace.cpp
+    arm/cro_trace.h
+    arm/sm_store_receipt.cpp
+    arm/sm_store_receipt.h
     arm/dyncom/arm_dyncom.cpp
     arm/dyncom/arm_dyncom.h
     arm/dyncom/arm_dyncom_dec.cpp
@@ -521,6 +527,16 @@ if ("x86_64" IN_LIST ARCHITECTURE OR "arm64" IN_LIST ARCHITECTURE)
         arm/dynarmic/arm_tick_counts.h
     )
     target_link_libraries(lime_core PRIVATE dynarmic)
+    if(MADALIME_PRECISE_CPU_TRACE)
+        target_sources(lime_core PRIVATE
+            arm/dynarmic/cpu_write_location.cpp
+            arm/dynarmic/cpu_write_location.h)
+        # Isolate the private frontend/MCL assertion macros from MadaLime and its PCH.
+        set_source_files_properties(arm/dynarmic/cpu_write_location.cpp PROPERTIES
+            SKIP_PRECOMPILE_HEADERS ON)
+        set_property(SOURCE arm/dynarmic/cpu_write_location.cpp APPEND PROPERTY
+            INCLUDE_DIRECTORIES "$<TARGET_PROPERTY:mcl,INTERFACE_INCLUDE_DIRECTORIES>")
+    endif()
 endif()
 
 if (LIME3DS_USE_PRECOMPILED_HEADERS)

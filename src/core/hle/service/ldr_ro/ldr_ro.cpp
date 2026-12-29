@@ -7,6 +7,7 @@
 #include "common/common_types.h"
 #include "common/logging/log.h"
 #include "core/arm/arm_interface.h"
+#include "core/arm/cpu_write_trace.h"
 #include "core/core.h"
 #include "core/hle/ipc_helpers.h"
 #include "core/hle/kernel/process.h"
@@ -57,6 +58,69 @@ static bool VerifyBufferState(Kernel::Process& process, VAddr buffer_ptr, u32 si
         vma = std::next(vma);
     }
     return false;
+}
+
+static Core::CroTrace::Mutation BeginTraceMutation(Core::System& system,
+                                                  const Kernel::Process& process,
+                                                  Core::CroOperation operation,
+                                                  VAddr module_address) {
+    auto& trace = Core::CpuWriteTrace::Instance();
+    if (!trace.Enabled()) {
+        return trace.BeginCroMutation(0, 0, {});
+    }
+    auto table = process.vm_manager.page_table;
+    const auto codeset = process.codeset;
+    if (!codeset || table != system.Memory().GetCurrentPageTable()) {
+        table.reset();
+    }
+    return trace.BeginCroMutation(process.process_id, codeset ? codeset->program_id : 0, table,
+                                  operation, module_address);
+}
+
+static std::optional<Core::CroRevision> ReadTraceInput(Core::CroTrace::Mutation& mutation,
+                                                     const CROHelper& cro, VAddr source,
+                                                     u32 mapped_size) {
+    if (mutation) {
+        try {
+            return cro.ReadTraceInput(source, mapped_size);
+        } catch (...) {
+            // File fingerprinting is observational. Continue the service operation.
+        }
+    }
+    return std::nullopt;
+}
+
+static void FinishTraceMutation(Core::CroTrace::Mutation& mutation, Core::System& system,
+                                Kernel::Process& process, std::optional<VAddr> removed = {},
+                                std::optional<Core::CroRevision> loaded = {}) {
+    if (!mutation) {
+        mutation.Finish(Core::CroBoundaryResult::Success);
+        return;
+    }
+    try {
+        // Link/Unlink can relocate other registered CROs. Revalidate the whole process catalog.
+        for (const auto& revision : mutation.Previous()) {
+            if (removed && revision->module_address == *removed) {
+                continue;
+            }
+            CROHelper cro(revision->module_address, process, system);
+            auto updated = *revision;
+            if (cro.ReadTraceCode(updated) && updated.code_address == revision->code_address &&
+                updated.code_size == revision->code_size) {
+                mutation.Revalidate(revision, updated.code_sha256);
+            }
+        }
+        if (loaded) {
+            CROHelper cro(loaded->module_address, process, system);
+            if (cro.ReadTraceCode(*loaded)) {
+                mutation.Add(*loaded);
+            }
+        }
+        mutation.Commit();
+    } catch (...) {
+        // Without a complete snapshot, keep the process withdrawn from attribution.
+        mutation.Finish(Core::CroBoundaryResult::Success);
+    }
 }
 
 void RO::Initialize(Kernel::HLERequestContext& ctx) {
@@ -118,11 +182,13 @@ void RO::Initialize(Kernel::HLERequestContext& ctx) {
         return;
     }
 
+    auto mutation = BeginTraceMutation(system, *process, Core::CroOperation::Initialize, crs_address);
     Result result = ResultSuccess;
 
     result = process->Map(crs_address, crs_buffer_ptr, crs_size, Kernel::VMAPermission::Read, true);
     if (result.IsError()) {
         LOG_ERROR(Service_LDR, "Error mapping memory block {:08X}", result.raw);
+        mutation.Finish(Core::CroBoundaryResult::Failure);
         rb.Push(result);
         return;
     }
@@ -133,11 +199,13 @@ void RO::Initialize(Kernel::HLERequestContext& ctx) {
     result = crs.Rebase(0, crs_size, 0, 0, 0, 0, true);
     if (result.IsError()) {
         LOG_ERROR(Service_LDR, "Error rebasing CRS 0x{:08X}", result.raw);
+        mutation.Finish(Core::CroBoundaryResult::Failure);
         rb.Push(result);
         return;
     }
 
     slot->loaded_crs = crs_address;
+    FinishTraceMutation(mutation, system, *process, crs_address);
 
     rb.Push(ResultSuccess);
 }
@@ -251,23 +319,26 @@ void RO::LoadCRO(Kernel::HLERequestContext& ctx, bool link_on_load_bug_fix) {
         return;
     }
 
-    Result result = ResultSuccess;
-
-    result = process->Map(cro_address, cro_buffer_ptr, cro_size, Kernel::VMAPermission::Read, true);
+    auto mutation = BeginTraceMutation(system, *process, Core::CroOperation::Load, cro_address);
+    Result result =
+        process->Map(cro_address, cro_buffer_ptr, cro_size, Kernel::VMAPermission::Read, true);
     if (result.IsError()) {
         LOG_ERROR(Service_LDR, "Error mapping memory block {:08X}", result.raw);
+        mutation.Finish(Core::CroBoundaryResult::Failure);
         rb.Push(result);
         rb.Push<u32>(0);
         return;
     }
 
     CROHelper cro(cro_address, *process, system);
+    auto trace_input = ReadTraceInput(mutation, cro, cro_buffer_ptr, cro_size);
 
     result = cro.VerifyHash(cro_size, crr_address);
     if (result.IsError()) {
         LOG_ERROR(Service_LDR, "Error verifying CRO in CRR {:08X}", result.raw);
         process->Unmap(cro_address, cro_buffer_ptr, cro_size, Kernel::VMAPermission::ReadWrite,
                        true);
+        mutation.Finish(Core::CroBoundaryResult::Failure);
         rb.Push(result);
         rb.Push<u32>(0);
         return;
@@ -279,6 +350,7 @@ void RO::LoadCRO(Kernel::HLERequestContext& ctx, bool link_on_load_bug_fix) {
         LOG_ERROR(Service_LDR, "Error rebasing CRO {:08X}", result.raw);
         process->Unmap(cro_address, cro_buffer_ptr, cro_size, Kernel::VMAPermission::ReadWrite,
                        true);
+        mutation.Finish(Core::CroBoundaryResult::Failure);
         rb.Push(result);
         rb.Push<u32>(0);
         return;
@@ -289,6 +361,7 @@ void RO::LoadCRO(Kernel::HLERequestContext& ctx, bool link_on_load_bug_fix) {
         LOG_ERROR(Service_LDR, "Error linking CRO {:08X}", result.raw);
         process->Unmap(cro_address, cro_buffer_ptr, cro_size, Kernel::VMAPermission::ReadWrite,
                        true);
+        mutation.Finish(Core::CroBoundaryResult::Failure);
         rb.Push(result);
         rb.Push<u32>(0);
         return;
@@ -305,6 +378,7 @@ void RO::LoadCRO(Kernel::HLERequestContext& ctx, bool link_on_load_bug_fix) {
             LOG_ERROR(Service_LDR, "Error unmapping memory block {:08X}", result.raw);
             process->Unmap(cro_address, cro_buffer_ptr, cro_size, Kernel::VMAPermission::ReadWrite,
                            true);
+            mutation.Finish(Core::CroBoundaryResult::Failure);
             rb.Push(result);
             rb.Push<u32>(0);
             return;
@@ -319,6 +393,7 @@ void RO::LoadCRO(Kernel::HLERequestContext& ctx, bool link_on_load_bug_fix) {
             LOG_ERROR(Service_LDR, "Error reprotecting memory block {:08X}", result.raw);
             process->Unmap(cro_address, cro_buffer_ptr, cro_size, Kernel::VMAPermission::ReadWrite,
                            true);
+            mutation.Finish(Core::CroBoundaryResult::Failure);
             rb.Push(result);
             rb.Push<u32>(0);
             return;
@@ -326,6 +401,14 @@ void RO::LoadCRO(Kernel::HLERequestContext& ctx, bool link_on_load_bug_fix) {
     }
 
     system.InvalidateCacheRange(cro_address, cro_size);
+    if (trace_input) {
+        if (fix_size <= cro_size) {
+            trace_input->mapped_size = fix_size;
+        } else {
+            trace_input.reset();
+        }
+    }
+    FinishTraceMutation(mutation, system, *process, cro_address, trace_input);
 
     LOG_INFO(Service_LDR, "CRO \"{}\" loaded at 0x{:08X}, fixed_end=0x{:08X}", cro.ModuleName(),
              cro_address, cro_address + fix_size);
@@ -370,11 +453,13 @@ void RO::UnloadCRO(Kernel::HLERequestContext& ctx) {
 
     u32 fixed_size = cro.GetFixedSize();
 
+    auto mutation = BeginTraceMutation(system, *process, Core::CroOperation::Unload, cro_address);
     cro.Unregister(slot->loaded_crs);
 
     Result result = cro.Unlink(slot->loaded_crs);
     if (result.IsError()) {
         LOG_ERROR(Service_LDR, "Error unlinking CRO {:08X}", result.raw);
+        mutation.Finish(Core::CroBoundaryResult::Failure);
         rb.Push(result);
         return;
     }
@@ -385,6 +470,7 @@ void RO::UnloadCRO(Kernel::HLERequestContext& ctx) {
         result = cro.ClearRelocations();
         if (result.IsError()) {
             LOG_ERROR(Service_LDR, "Error clearing relocations {:08X}", result.raw);
+            mutation.Finish(Core::CroBoundaryResult::Failure);
             rb.Push(result);
             return;
         }
@@ -399,6 +485,11 @@ void RO::UnloadCRO(Kernel::HLERequestContext& ctx) {
     }
 
     system.InvalidateCacheRange(cro_address, fixed_size);
+    if (result.IsSuccess()) {
+        FinishTraceMutation(mutation, system, *process, cro_address);
+    } else {
+        mutation.Finish(Core::CroBoundaryResult::Failure);
+    }
 
     rb.Push(result);
 }
@@ -435,9 +526,13 @@ void RO::LinkCRO(Kernel::HLERequestContext& ctx) {
 
     LOG_INFO(Service_LDR, "Linking CRO \"{}\"", cro.ModuleName());
 
+    auto mutation = BeginTraceMutation(system, *process, Core::CroOperation::Link, cro_address);
     Result result = cro.Link(slot->loaded_crs, false);
     if (result.IsError()) {
         LOG_ERROR(Service_LDR, "Error linking CRO {:08X}", result.raw);
+        mutation.Finish(Core::CroBoundaryResult::Failure);
+    } else {
+        FinishTraceMutation(mutation, system, *process);
     }
 
     rb.Push(result);
@@ -475,9 +570,13 @@ void RO::UnlinkCRO(Kernel::HLERequestContext& ctx) {
 
     LOG_INFO(Service_LDR, "Unlinking CRO \"{}\"", cro.ModuleName());
 
+    auto mutation = BeginTraceMutation(system, *process, Core::CroOperation::Unlink, cro_address);
     Result result = cro.Unlink(slot->loaded_crs);
     if (result.IsError()) {
         LOG_ERROR(Service_LDR, "Error unlinking CRO {:08X}", result.raw);
+        mutation.Finish(Core::CroBoundaryResult::Failure);
+    } else {
+        FinishTraceMutation(mutation, system, *process);
     }
 
     rb.Push(result);
@@ -499,6 +598,9 @@ void RO::Shutdown(Kernel::HLERequestContext& ctx) {
         return;
     }
 
+    // A shutdown loses the registration root, so leave its CRO catalog withdrawn.
+    auto mutation =
+        BeginTraceMutation(system, *process, Core::CroOperation::Shutdown, slot->loaded_crs);
     CROHelper crs(slot->loaded_crs, *process, system);
     crs.Unrebase(true);
 
@@ -511,6 +613,8 @@ void RO::Shutdown(Kernel::HLERequestContext& ctx) {
     }
 
     slot->loaded_crs = 0;
+    mutation.Finish(result.IsSuccess() ? Core::CroBoundaryResult::Success
+                                       : Core::CroBoundaryResult::Failure);
     rb.Push(result);
 }
 

@@ -5,9 +5,11 @@
 #pragma once
 
 #include <array>
+#include <optional>
 #include <tuple>
 #include "common/common_types.h"
 #include "common/swap.h"
+#include "core/arm/cro_trace.h"
 #include "core/hle/result.h"
 #include "core/memory.h"
 
@@ -137,6 +139,10 @@ public:
      * @returns a tuple of (address, size); (0, 0) if the code segment doesn't exist.
      */
     std::tuple<VAddr, u32> GetExecutablePages() const;
+
+    // Diagnostic snapshots of the original file and the exact RX segment.
+    std::optional<Core::CroRevision> ReadTraceInput(VAddr source_address, u32 mapped_size) const;
+    bool ReadTraceCode(Core::CroRevision& revision) const;
 
 private:
     const VAddr module_address; ///< the virtual address of this module

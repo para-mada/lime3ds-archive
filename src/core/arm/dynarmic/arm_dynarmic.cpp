@@ -9,12 +9,18 @@
 #include "common/microprofile.h"
 #include "core/arm/dynarmic/arm_dynarmic.h"
 #include "core/arm/dynarmic/arm_dynarmic_cp15.h"
+#include "core/arm/cpu_write_trace.h"
 #include "core/arm/dynarmic/arm_exclusive_monitor.h"
 #include "core/arm/dynarmic/arm_tick_counts.h"
 #include "core/core.h"
 #include "core/core_timing.h"
 #include "core/gdbstub/gdbstub.h"
 #include "core/hle/kernel/svc.h"
+#include "core/hle/kernel/process.h"
+#include "core/hle/kernel/thread.h"
+#ifdef MADALIME_TRACE_LOCATION_CALLBACKS
+#include "core/arm/dynarmic/cpu_write_location.h"
+#endif
 #include "core/memory.h"
 
 namespace Core {
@@ -39,29 +45,29 @@ public:
     }
 
     void MemoryWrite8(VAddr vaddr, std::uint8_t value) override {
-        memory.Write8(vaddr, value);
+        Observe(vaddr, 1, [&] { memory.Write8(vaddr, value); return true; });
     }
     void MemoryWrite16(VAddr vaddr, std::uint16_t value) override {
-        memory.Write16(vaddr, value);
+        Observe(vaddr, 2, [&] { memory.Write16(vaddr, value); return true; });
     }
     void MemoryWrite32(VAddr vaddr, std::uint32_t value) override {
-        memory.Write32(vaddr, value);
+        Observe(vaddr, 4, [&] { memory.Write32(vaddr, value); return true; });
     }
     void MemoryWrite64(VAddr vaddr, std::uint64_t value) override {
-        memory.Write64(vaddr, value);
+        Observe(vaddr, 8, [&] { memory.Write64(vaddr, value); return true; });
     }
 
     bool MemoryWriteExclusive8(u32 vaddr, u8 value, u8 expected) override {
-        return memory.WriteExclusive8(vaddr, value, expected);
+        return Observe(vaddr, 1, [&] { return memory.WriteExclusive8(vaddr, value, expected); });
     }
     bool MemoryWriteExclusive16(u32 vaddr, u16 value, u16 expected) override {
-        return memory.WriteExclusive16(vaddr, value, expected);
+        return Observe(vaddr, 2, [&] { return memory.WriteExclusive16(vaddr, value, expected); });
     }
     bool MemoryWriteExclusive32(u32 vaddr, u32 value, u32 expected) override {
-        return memory.WriteExclusive32(vaddr, value, expected);
+        return Observe(vaddr, 4, [&] { return memory.WriteExclusive32(vaddr, value, expected); });
     }
     bool MemoryWriteExclusive64(u32 vaddr, u64 value, u64 expected) override {
-        return memory.WriteExclusive64(vaddr, value, expected);
+        return Observe(vaddr, 8, [&] { return memory.WriteExclusive64(vaddr, value, expected); });
     }
 
     void InterpreterFallback(VAddr pc, std::size_t num_instructions) override {
@@ -120,6 +126,66 @@ public:
     ARM_Dynarmic& parent;
     Kernel::SVCContext svc_context;
     Memory::MemorySystem& memory;
+
+private:
+    CpuWriteContext Context(u64 descriptor, bool precise, bool ordinary,
+                            const std::shared_ptr<Memory::PageTable>& page_table,
+                            std::shared_ptr<Kernel::Process>& store_process) const {
+        CpuWriteContext result;
+        if (ordinary) result.flags |= 8;
+#ifdef MADALIME_TRACE_LOCATION_CALLBACKS
+        if (precise) {
+            const auto location = DecodeCpuWriteLocation(descriptor);
+            result.pc = location.pc;
+            result.flags |= 1;
+            if (location.thumb) result.flags |= 2;
+        }
+#else
+        (void)descriptor;
+        (void)precise;
+#endif
+        const auto* thread = parent.system.Kernel().GetThreadManager(parent.GetID()).GetCurrentThread();
+        if (!thread) return result;
+        auto process = thread->owner_process.lock();
+        if (!process || process->vm_manager.page_table != page_table || !process->codeset)
+            return result;
+        result.process = process->process_id;
+        result.thread = thread->GetThreadId();
+        result.program_id = process->codeset->program_id;
+        result.flags |= 4;
+        store_process = std::move(process);
+        return result;
+    }
+
+    template <typename Write>
+    bool Observe(VAddr address, u16 width, Write write, u64 descriptor = 0,
+                 bool precise = false, bool ordinary = false, std::optional<u64> value = {}) {
+        auto& trace = CpuWriteTrace::Instance();
+        if (!trace.Watches(address, width)) return write();
+        const auto page_table = parent.GetPageTable();
+        std::shared_ptr<Kernel::Process> process;
+        const auto context = Context(descriptor, precise, ordinary, page_table, process);
+        const auto* store_process =
+            value && memory.GetCurrentPageTable() == page_table ? process.get() : nullptr;
+        return trace.Observe(
+            parent.GetID(), address, width, [&](u32 field) { return memory.Read16(field); }, write,
+            context, page_table.get(), value, store_process);
+    }
+
+public:
+#ifdef MADALIME_TRACE_LOCATION_CALLBACKS
+    template <typename Value>
+    static void LocatedWrite(void* self, VAddr address, Value value, u64 descriptor) {
+        auto& cb = *static_cast<DynarmicUserCallbacks*>(self);
+        cb.Observe(address, sizeof(Value), [&] {
+            if constexpr (sizeof(Value) == 1) cb.memory.Write8(address, value);
+            if constexpr (sizeof(Value) == 2) cb.memory.Write16(address, value);
+            if constexpr (sizeof(Value) == 4) cb.memory.Write32(address, value);
+            if constexpr (sizeof(Value) == 8) cb.memory.Write64(address, value);
+            return true;
+        }, descriptor, true, true, value);
+    }
+#endif
 };
 
 ARM_Dynarmic::ARM_Dynarmic(Core::System& system_, Memory::MemorySystem& memory_, u32 core_id_,
@@ -304,9 +370,18 @@ void ARM_Dynarmic::ServeBreak() {
 std::unique_ptr<Dynarmic::A32::Jit> ARM_Dynarmic::MakeJit() {
     Dynarmic::A32::UserConfig config;
     config.callbacks = cb.get();
-    if (current_page_table) {
+    if (current_page_table && !CpuWriteTrace::Instance().Enabled()) {
         config.page_table = &current_page_table->GetPointerArray();
     }
+#ifdef MADALIME_TRACE_LOCATION_CALLBACKS
+    if (CpuWriteTrace::Instance().Enabled()) {
+        config.write_location_callbacks.context = cb.get();
+        config.write_location_callbacks.write8 = &DynarmicUserCallbacks::LocatedWrite<u8>;
+        config.write_location_callbacks.write16 = &DynarmicUserCallbacks::LocatedWrite<u16>;
+        config.write_location_callbacks.write32 = &DynarmicUserCallbacks::LocatedWrite<u32>;
+        config.write_location_callbacks.write64 = &DynarmicUserCallbacks::LocatedWrite<u64>;
+    }
+#endif
     config.coprocessors[15] = std::make_shared<DynarmicCP15>(cp15_state);
     config.define_unpredictable_behaviour = true;
 

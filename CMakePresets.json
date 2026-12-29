@@ -13,6 +13,7 @@
         "CMAKE_CXX_COMPILER": "g++",
         "CMAKE_POLICY_VERSION_MINIMUM": "3.5",
         "ENABLE_QT_TRANSLATION": "ON",
+        "MADALIME_PRECISE_CPU_TRACE": "ON",
         "USE_SYSTEM_QT": "OFF",
         "USE_DISCORD_PRESENCE": "ON"
       }

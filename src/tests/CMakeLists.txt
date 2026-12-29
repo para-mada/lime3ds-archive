@@ -8,7 +8,9 @@ add_executable(tests
     core/perf_stats.cpp
     core/file_sys/path_parser.cpp
     core/hle/kernel/hle_ipc.cpp
+    core/memory/cro_trace.cpp
     core/memory/memory.cpp
+    core/memory/sm_store_receipt.cpp
     core/memory/vm_manager.cpp
     precompiled_headers.h
     audio_core/hle/hle.cpp
@@ -30,6 +32,11 @@ create_target_directory_groups(tests)
 
 target_link_libraries(tests PRIVATE lime_common lime_core video_core audio_core)
 target_link_libraries(tests PRIVATE ${PLATFORM_LIBRARIES} catch2 nihstro-headers Threads::Threads)
+
+if(TARGET dynarmic)
+    target_sources(tests PRIVATE core/memory/cpu_write_trace.cpp)
+    target_link_libraries(tests PRIVATE dynarmic)
+endif()
 
 if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_CXX_COMPILER_VERSION VERSION_GREATER_EQUAL 15)
     # GCC 15 reports false positives from nihstro's packed instruction helpers.
