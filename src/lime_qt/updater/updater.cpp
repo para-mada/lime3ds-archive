@@ -19,6 +19,8 @@
 
 #ifdef Q_OS_MACOS
 #define DEFAULT_TOOL_PATH QStringLiteral("../../../../maintenancetool")
+#elif defined(Q_OS_WIN)
+#define DEFAULT_TOOL_PATH QStringLiteral("limomada-updater.ps1")
 #else
 #define DEFAULT_TOOL_PATH QStringLiteral("../maintenancetool")
 #endif
@@ -28,6 +30,10 @@ Updater::Updater(QObject* parent) : Updater(DEFAULT_TOOL_PATH, parent) {}
 Updater::Updater(const QString& maintenance_tool_path, QObject* parent)
     : QObject(parent), backend(std::make_unique<UpdaterPrivate>(this)) {
     backend->tool_path = UpdaterPrivate::ToSystemExe(maintenance_tool_path);
+#ifdef Q_OS_WIN
+    backend->run_arguments = {QStringLiteral("-Updater")};
+    backend->silent_arguments = {QStringLiteral("-SilentUpdate")};
+#endif
 }
 
 Updater::~Updater() = default;
@@ -98,6 +104,8 @@ UpdaterPrivate::~UpdaterPrivate() {
 
 QString UpdaterPrivate::ToSystemExe(QString base_path) {
 #if defined(Q_OS_WIN32)
+    if (base_path.endsWith(QStringLiteral(".ps1")))
+        return base_path;
     if (!base_path.endsWith(QStringLiteral(".exe")))
         return base_path + QStringLiteral(".exe");
     else
@@ -140,8 +148,18 @@ bool UpdaterPrivate::StartUpdateCheck() {
     last_error_log.clear();
 
     main_process = new QProcess(this);
+#ifdef Q_OS_WIN
+    main_process->setProgram(qEnvironmentVariable("SystemRoot") +
+                             QStringLiteral("/System32/WindowsPowerShell/v1.0/powershell.exe"));
+    main_process->setArguments({QStringLiteral("-NoProfile"), QStringLiteral("-NonInteractive"),
+                               QStringLiteral("-ExecutionPolicy"), QStringLiteral("Bypass"),
+                               QStringLiteral("-WindowStyle"), QStringLiteral("Hidden"),
+                               QStringLiteral("-File"), GetMaintenanceTool().absoluteFilePath(),
+                               QStringLiteral("-CheckUpdates")});
+#else
     main_process->setProgram(GetMaintenanceTool().absoluteFilePath());
     main_process->setArguments({QStringLiteral("--checkupdates")});
+#endif
 
     connect(main_process, qOverload<int, QProcess::ExitStatus>(&QProcess::finished), this,
             &UpdaterPrivate::UpdaterReady, Qt::QueuedConnection);
@@ -253,9 +271,10 @@ void UpdaterPrivate::UpdaterReady(int exit_code, QProcess::ExitStatus exit_statu
 
     QList<Updater::UpdateInfo> update_info;
     auto err = ParseResult(update_out, update_info);
-    bool has_error = false;
+    bool has_error = exit_code != EXIT_SUCCESS;
 
     if (err == XMLParseResult::Success) {
+        this->update_info = update_info;
         if (!update_info.isEmpty())
             emit parent->UpdateInfoChanged(update_info);
     } else if (err == XMLParseResult::InvalidXML) {
@@ -286,7 +305,21 @@ void UpdaterPrivate::LaunchWithArguments(const QStringList& args) {
 
     QFileInfo tool_info = GetMaintenanceTool();
 
-    if (!QProcess::startDetached(tool_info.absoluteFilePath(), args, tool_info.absolutePath())) {
+#ifdef Q_OS_WIN
+    const auto program = qEnvironmentVariable("SystemRoot") +
+                         QStringLiteral("/System32/WindowsPowerShell/v1.0/powershell.exe");
+    QStringList arguments{QStringLiteral("-NoProfile"), QStringLiteral("-NonInteractive"),
+                          QStringLiteral("-ExecutionPolicy"), QStringLiteral("Bypass"),
+                          QStringLiteral("-WindowStyle"), QStringLiteral("Hidden"),
+                          QStringLiteral("-File"), tool_info.absoluteFilePath()};
+    arguments.append(args);
+    arguments.append({QStringLiteral("-ParentProcessId"),
+                      QString::number(QCoreApplication::applicationPid())});
+#else
+    const auto program = tool_info.absoluteFilePath();
+    const auto arguments = args;
+#endif
+    if (!QProcess::startDetached(program, arguments, tool_info.absolutePath())) {
         LOG_WARNING(Frontend, "Unable to start program {}",
                     tool_info.absoluteFilePath().toStdString());
     }
