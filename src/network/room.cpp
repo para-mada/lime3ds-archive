@@ -14,6 +14,7 @@
 #include "network/packet.h"
 #include "network/room.h"
 #include "network/verify_user.h"
+#include "network/wifi_sessions.h"
 
 namespace Network {
 
@@ -41,6 +42,8 @@ public:
         /// Data of the user, often including authenticated forum username.
         VerifyUser::UserData user_data;
         ENetPeer* peer; ///< The remote peer.
+        u8 wifi_channel{};
+        WifiPacketSessionId wifi_session_id{}; ///< The UDS network currently used by this peer.
     };
     using MemberList = std::vector<Member>;
     MemberList members;              ///< Information about the members of this room
@@ -846,50 +849,55 @@ MacAddress Room::RoomImpl::GenerateMacAddress() {
 }
 
 void Room::RoomImpl::HandleWifiPacket(const ENetEvent* event) {
-    Packet in_packet;
-    in_packet.Append(event->packet->data, event->packet->dataLength);
-    in_packet.IgnoreBytes(sizeof(u8));         // Message type
-    in_packet.IgnoreBytes(sizeof(u8));         // WifiPacket Type
-    in_packet.IgnoreBytes(sizeof(u8));         // WifiPacket Channel
-    in_packet.IgnoreBytes(sizeof(MacAddress)); // WifiPacket Transmitter Address
-    MacAddress destination_address;
-    in_packet >> destination_address;
+    Packet input;
+    input.Append(event->packet->data, event->packet->dataLength);
+    input.IgnoreBytes(sizeof(u8));
+    u8 type{};
+    WifiPacket frame{};
+    WifiPacketSessionId session{};
+    input >> type >> frame.channel >> session >> frame.transmitter_address >> frame.destination_address;
+    if (type > static_cast<u8>(WifiPacket::PacketType::NodeMap) || session.IsEmpty() ||
+        !input.ReadWifiBody(frame.data)) return;
+    frame.type = static_cast<WifiPacket::PacketType>(type);
 
-    Packet out_packet;
-    out_packet.Append(event->packet->data, event->packet->dataLength);
-    ENetPacket* enet_packet = enet_packet_create(out_packet.GetData(), out_packet.GetDataSize(),
-                                                 ENET_PACKET_FLAG_RELIABLE);
+    std::lock_guard lock(member_mutex);
+    auto sender = std::ranges::find(members, event->peer, &Member::peer);
+    if (sender == members.end() || sender->mac_address != frame.transmitter_address) return;
 
-    if (destination_address == BroadcastMac) { // Send the data to everyone except the sender
-        std::lock_guard lock(member_mutex);
-        bool sent_packet = false;
-        for (const auto& member : members) {
-            if (member.peer != event->peer) {
-                sent_packet = true;
-                enet_peer_send(member.peer, 0, enet_packet);
-            }
-        }
-
-        if (!sent_packet) {
-            enet_packet_destroy(enet_packet);
-        }
-    } else { // Send the data only to the destination client
-        std::lock_guard lock(member_mutex);
-        auto member = std::find_if(members.begin(), members.end(),
-                                   [destination_address](const Member& member) -> bool {
-                                       return member.mac_address == destination_address;
-                                   });
-        if (member != members.end()) {
-            enet_peer_send(member->peer, 0, enet_packet);
-        } else {
-            LOG_ERROR(Network,
-                      "Attempting to send to unknown MAC address: "
-                      "{:02X}:{:02X}:{:02X}:{:02X}:{:02X}:{:02X}",
-                      destination_address[0], destination_address[1], destination_address[2],
-                      destination_address[3], destination_address[4], destination_address[5]);
-            enet_packet_destroy(enet_packet);
+    const bool beacon = frame.type == WifiPacket::PacketType::Beacon;
+    if (beacon) {
+        if (frame.destination_address != BroadcastMac || WifiSessions::Beacon(frame) != session)
+            return;
+    } else {
+        const auto host = std::ranges::find(members, session.host_mac_address, &Member::mac_address);
+        if (host == members.end() || host->wifi_session_id != session ||
+            host->wifi_channel != frame.channel) return;
+        if (WifiSessions::IsJoin(frame)) {
+            if (frame.destination_address != host->mac_address) return;
+        } else if (sender->wifi_session_id != session || sender->wifi_channel != frame.channel) {
+            return;
         }
     }
+    sender->wifi_session_id = session;
+    sender->wifi_channel = frame.channel;
+
+    // The ENet event owns its incoming packet. Share a separate reliable packet among recipients.
+    auto* outgoing = enet_packet_create(event->packet->data, event->packet->dataLength,
+                                        ENET_PACKET_FLAG_RELIABLE);
+    if (!outgoing) return;
+    for (auto& member : members) {
+        if (member.peer == event->peer ||
+            (frame.destination_address != BroadcastMac && frame.destination_address != member.mac_address))
+            continue;
+        if (!beacon && (member.wifi_session_id != session || member.wifi_channel != frame.channel))
+            continue;
+        enet_peer_send(member.peer, 0, outgoing);
+        if (frame.type == WifiPacket::PacketType::Deauthentication &&
+            sender->mac_address == session.host_mac_address) member.wifi_session_id = {};
+    }
+    if (frame.type == WifiPacket::PacketType::Deauthentication &&
+        frame.destination_address == session.host_mac_address) sender->wifi_session_id = {};
+    if (outgoing->referenceCount == 0) enet_packet_destroy(outgoing);
     enet_host_flush(server);
 }
 

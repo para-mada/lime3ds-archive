@@ -357,15 +357,20 @@ void RoomMember::RoomMemberImpl::HandleWifiPackets(const ENetEvent* event) {
     packet.IgnoreBytes(sizeof(u8)); // Ignore the message type
 
     // Parse the WifiPacket from the packet
-    u8 frame_type;
+    u8 frame_type{};
     packet >> frame_type;
     WifiPacket::PacketType type = static_cast<WifiPacket::PacketType>(frame_type);
 
     wifi_packet.type = type;
     packet >> wifi_packet.channel;
+    packet >> wifi_packet.session_id;
     packet >> wifi_packet.transmitter_address;
     packet >> wifi_packet.destination_address;
-    packet >> wifi_packet.data;
+    if (frame_type > static_cast<u8>(WifiPacket::PacketType::NodeMap) ||
+        wifi_packet.session_id.IsEmpty() || !packet.ReadWifiBody(wifi_packet.data)) {
+        return;
+    }
+    // Lime3DS checks the session and channel against its own UDS state in NWM.
 
     Invoke<WifiPacket>(wifi_packet);
 }
@@ -591,6 +596,7 @@ void RoomMember::SendWifiPacket(const WifiPacket& wifi_packet) {
     packet << static_cast<u8>(IdWifiPacket);
     packet << static_cast<u8>(wifi_packet.type);
     packet << wifi_packet.channel;
+    packet << wifi_packet.session_id;
     packet << wifi_packet.transmitter_address;
     packet << wifi_packet.destination_address;
     packet << wifi_packet.data;

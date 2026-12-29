@@ -29,6 +29,7 @@ public:
      * @param size_in_bytes Number of bytes to read
      */
     void Read(void* out_data, std::size_t size_in_bytes);
+    bool ReadWifiBody(std::vector<u8>& body);
 
     /**
      * Clear the packet
@@ -126,7 +127,7 @@ Packet& Packet::operator>>(std::vector<T>& out_data) {
 
     // Then extract the data
     for (std::size_t i = 0; i < out_data.size(); ++i) {
-        T character;
+        T character{};
         *this >> character;
         out_data[i] = character;
     }
@@ -136,7 +137,7 @@ Packet& Packet::operator>>(std::vector<T>& out_data) {
 template <typename T, std::size_t S>
 Packet& Packet::operator>>(std::array<T, S>& out_data) {
     for (std::size_t i = 0; i < out_data.size(); ++i) {
-        T character;
+        T character{};
         *this >> character;
         out_data[i] = character;
     }

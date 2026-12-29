@@ -34,6 +34,10 @@ void NWM_UDS::serialize(Archive& ar, const unsigned int) {
     ar & node_map;
     ar & connection_event;
     ar & received_beacons;
+    ar & network_session_id.host_mac_address;
+    ar & network_session_id.wlan_comm_id;
+    ar & network_session_id.id;
+    ar & network_session_id.network_id;
     // wifi_packet_received set in constructor
 }
 
@@ -72,13 +76,21 @@ std::list<Network::WifiPacket> NWM_UDS::GetReceivedBeacons(const MacAddress& sen
     return std::move(received_beacons);
 }
 
+Network::WifiPacketSessionId GetSessionId(const NetworkInfo& network_info) {
+    return {network_info.host_mac_address, static_cast<u32>(network_info.wlan_comm_id),
+            network_info.id, static_cast<u32>(network_info.network_id)};
+}
+
 /// Sends a WifiPacket to the room we're currently connected to.
-void SendPacket(Network::WifiPacket& packet) {
+void NWM_UDS::SendPacket(Network::WifiPacket& packet) {
     if (auto room_member = Network::GetRoomMember().lock()) {
         if (room_member->GetState() == Network::RoomMember::State::Joined ||
             room_member->GetState() == Network::RoomMember::State::Moderator) {
 
             packet.transmitter_address = room_member->GetMacAddress();
+            if (packet.session_id.IsEmpty()) {
+                packet.session_id = network_session_id;
+            }
             room_member->SendWifiPacket(packet);
         }
     }
@@ -373,8 +385,16 @@ void NWM_UDS::HandleSecureDataPacket(const Network::WifiPacket& packet) {
         channel_info->second.network_node_id != secure_data.src_node_id)
         return;
 
-    // Add the received packet to the data queue.
-    channel_info->second.received_packets.emplace_back(packet.data);
+    // Keep receive memory bounded even if the game pauses or a peer runs faster than us.
+    auto& channel = channel_info->second;
+    if (!channel.received_packets.Push(packet.data)) {
+        const u64 dropped = ++channel.dropped_packets;
+        if ((dropped & (dropped - 1)) == 0) {
+            LOG_WARNING(Service_NWM, "Receive buffer full on channel {}; dropped {} packets",
+                        secure_data.data_channel, dropped);
+        }
+        return;
+    }
 
     // Signal the data event. We can do this directly because we locked hle_lock
     channel_info->second.event->Signal();
@@ -520,6 +540,14 @@ void NWM_UDS::OnWifiPacketReceived(const Network::WifiPacket& packet) {
     if (!initialized) {
         return;
     }
+    if (packet.type != Network::WifiPacket::PacketType::Beacon) {
+        std::scoped_lock lock(connection_status_mutex);
+        if (connection_status.status == NetworkStatus::NotConnected ||
+            packet.session_id != network_session_id || packet.channel != network_channel) {
+            return;
+        }
+    }
+
     switch (packet.type) {
     case Network::WifiPacket::PacketType::Beacon:
         HandleBeaconFrame(packet);
@@ -566,6 +594,7 @@ void NWM_UDS::Shutdown(Kernel::HLERequestContext& ctx) {
     IPC::RequestParser rp(ctx);
 
     initialized = false;
+    network_session_id = {};
 
     for (auto& bind_node : channel_data) {
         bind_node.second.event->Signal();
@@ -669,6 +698,7 @@ ResultVal<std::shared_ptr<Kernel::Event>> NWM_UDS::Initialize(
         node_info.clear();
         node_info.push_back(current_node);
         channel_data.clear();
+        network_session_id = {};
     }
 
     SharedPage::Handler& shared_page = system.Kernel().GetSharedPageHandler();
@@ -805,7 +835,8 @@ void NWM_UDS::Bind(Kernel::HLERequestContext& ctx) {
 
     ASSERT(channel_data.find(data_channel) == channel_data.end());
     // TODO(B3N30): Support more than one bind node per channel.
-    channel_data[data_channel] = {bind_node_id, data_channel, network_node_id, event};
+    channel_data[data_channel] = {bind_node_id, data_channel, network_node_id, event,
+                                 UDSReceiveBuffer{recv_buffer_size}};
 
     IPC::RequestBuilder rb = rp.MakeBuilder(1, 2);
     rb.Push(ResultSuccess);
@@ -899,8 +930,12 @@ Result NWM_UDS::BeginHostingNetwork(std::span<const u8> network_info_buffer,
         // If the game has a preferred channel, use that instead.
         if (network_info.channel != 0)
             network_channel = network_info.channel;
-        else
+        else {
+            network_channel = DefaultNetworkChannel;
             network_info.channel = DefaultNetworkChannel;
+        }
+
+        network_session_id = GetSessionId(network_info);
     }
 
     connection_status_event->Signal();
@@ -1031,6 +1066,7 @@ void NWM_UDS::DestroyNetwork(Kernel::HLERequestContext& ctx) {
     connection_status.status = NetworkStatus::NotConnected;
     connection_status.network_node_id = tmp_node_id;
     node_map.clear();
+    network_session_id = {};
     connection_status_event->Signal();
 
     IPC::RequestBuilder rb = rp.MakeBuilder(1, 0);
@@ -1077,6 +1113,8 @@ void NWM_UDS::DisconnectNetwork(Kernel::HLERequestContext& ctx) {
         deauth.data = {};
         deauth.destination_address = network_info.host_mac_address;
         deauth.type = WifiPacket::PacketType::Deauthentication;
+        deauth.session_id = network_session_id;
+        network_session_id = {};
     }
 
     SendPacket(deauth);
@@ -1200,7 +1238,7 @@ void NWM_UDS::PullPacket(Kernel::HLERequestContext& ctx) {
         return;
     }
 
-    if (channel->second.received_packets.empty()) {
+    if (channel->second.received_packets.Empty()) {
         std::vector<u8> output_buffer(buff_size);
         IPC::RequestBuilder rb = rp.MakeBuilder(3, 2);
         rb.Push(ResultSuccess);
@@ -1210,7 +1248,7 @@ void NWM_UDS::PullPacket(Kernel::HLERequestContext& ctx) {
         return;
     }
 
-    const auto& next_packet = channel->second.received_packets.front();
+    const auto& next_packet = channel->second.received_packets.Front();
 
     auto secure_data = ParseSecureDataHeader(next_packet);
     auto data_size = secure_data.GetActualDataSize();
@@ -1234,7 +1272,7 @@ void NWM_UDS::PullPacket(Kernel::HLERequestContext& ctx) {
     rb.Push<u16>(secure_data.src_node_id);
     rb.PushStaticBuffer(std::move(output_buffer), 0);
 
-    channel->second.received_packets.pop_front();
+    channel->second.received_packets.Pop();
 }
 
 void NWM_UDS::GetChannel(Kernel::HLERequestContext& ctx) {
@@ -1281,6 +1319,8 @@ void NWM_UDS::ConnectToNetwork(Kernel::HLERequestContext& ctx, u16 command_id,
                                std::vector<u8> passphrase) {
     network_info = {};
     std::memcpy(&network_info, network_info_buffer.data(), network_info_buffer.size());
+    network_channel = network_info.channel != 0 ? network_info.channel : DefaultNetworkChannel;
+    network_session_id = GetSessionId(network_info);
 
     // Start the connection sequence
     StartConnectionSequence(network_info.host_mac_address);

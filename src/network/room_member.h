@@ -31,6 +31,7 @@ struct WifiPacket {
     MacAddress transmitter_address; ///< Mac address of the transmitter.
     MacAddress destination_address; ///< Mac address of the receiver.
     u8 channel;                     ///< WiFi channel where this frame was transmitted.
+    WifiPacketSessionId session_id; ///< Emulated UDS network this frame belongs to.
 
 private:
     template <class Archive>
@@ -40,6 +41,10 @@ private:
         ar & transmitter_address;
         ar & destination_address;
         ar & channel;
+        ar & session_id.host_mac_address;
+        ar & session_id.wlan_comm_id;
+        ar & session_id.id;
+        ar & session_id.network_id;
     }
     friend class boost::serialization::access;
 };

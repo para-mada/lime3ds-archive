@@ -7,7 +7,6 @@
 #include <array>
 #include <atomic>
 #include <cstddef>
-#include <deque>
 #include <list>
 #include <map>
 #include <memory>
@@ -18,6 +17,7 @@
 #include <boost/serialization/export.hpp>
 #include "common/common_types.h"
 #include "common/swap.h"
+#include "core/hle/service/nwm/uds_receive_buffer.h"
 #include "core/hle/service/service.h"
 #include "network/network.h"
 
@@ -470,6 +470,7 @@ private:
     u16 GetNextAvailableNodeId();
 
     void BroadcastNodeMap();
+    void SendPacket(Network::WifiPacket& packet);
     void HandleNodeMapPacket(const Network::WifiPacket& packet);
     void HandleBeaconFrame(const Network::WifiPacket& packet);
     void HandleAssociationResponseFrame(const Network::WifiPacket& packet);
@@ -531,8 +532,9 @@ private:
         u8 channel;          ///< Channel that this bind node was bound to.
         u16 network_node_id; ///< Node id this bind node is associated with, only packets from this
                              /// network node will be received.
-        std::shared_ptr<Kernel::Event> event;         ///< Receive event for this bind node.
-        std::deque<std::vector<u8>> received_packets; ///< List of packets received on this channel.
+        std::shared_ptr<Kernel::Event> event; ///< Receive event for this bind node.
+        UDSReceiveBuffer received_packets;
+        u64 dropped_packets = 0;
     };
 
     // Mapping of data channels to their internal data.
@@ -544,6 +546,9 @@ private:
 
     // Information about the network that we're currently connected to.
     NetworkInfo network_info;
+
+    // Opaque identity used to isolate this UDS network from other networks in the same room.
+    Network::WifiPacketSessionId network_session_id;
 
     // Mapping of mac addresses to their respective node_ids.
     struct Node {

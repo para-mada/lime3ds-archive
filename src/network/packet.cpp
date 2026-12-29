@@ -10,8 +10,19 @@
 #include <cstring>
 #include <string>
 #include "network/packet.h"
+#include "network/room.h"
 
 namespace Network {
+
+Packet& operator<<(Packet& packet, const WifiPacketSessionId& session_id) {
+    return packet << session_id.host_mac_address << session_id.wlan_comm_id << session_id.id
+                  << session_id.network_id;
+}
+
+Packet& operator>>(Packet& packet, WifiPacketSessionId& session_id) {
+    return packet >> session_id.host_mac_address >> session_id.wlan_comm_id >> session_id.id >>
+           session_id.network_id;
+}
 
 #ifndef htonll
 u64 htonll(u64 x) {
@@ -44,6 +55,17 @@ void Packet::Clear() {
     data.clear();
     read_pos = 0;
     is_valid = true;
+}
+
+bool Packet::ReadWifiBody(std::vector<u8>& body) {
+    u32 size{};
+    *this >> size;
+    if (!CheckSize(size) || size > 65535 || size != data.size() - read_pos) {
+        return false;
+    }
+    body.resize(size);
+    if (size) Read(body.data(), size);
+    return true;
 }
 
 const void* Packet::GetData() const {

@@ -2,6 +2,8 @@ add_executable(tests
     common/bit_field.cpp
     common/file_util.cpp
     common/param_package.cpp
+    network/wifi_packet.cpp
+    network/uds_receive_buffer.cpp
     core/core_timing.cpp
     core/perf_stats.cpp
     core/file_sys/path_parser.cpp
@@ -45,3 +47,7 @@ if (MSVC)
     include(BundleTarget)
     bundle_target_in_place(tests)
 endif()
+
+add_executable(limomada_room_test EXCLUDE_FROM_ALL network/paired_room.cpp)
+target_link_libraries(limomada_room_test PRIVATE lime_core network lime_common)
+target_link_libraries(limomada_room_test PRIVATE ${PLATFORM_LIBRARIES} Threads::Threads)

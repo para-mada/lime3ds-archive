@@ -13,7 +13,9 @@
 
 namespace Network {
 
-constexpr u32 network_version = 4; ///< The version of this Room and RoomMember
+class Packet;
+
+constexpr u32 network_version = 5; ///< The version of this Room and RoomMember
 
 constexpr u16 DefaultRoomPort = 24872;
 
@@ -41,6 +43,42 @@ struct GameInfo {
 };
 
 using MacAddress = std::array<u8, 6>;
+
+/// Identifies an emulated UDS network inside a multiplayer room.
+///
+/// The host MAC scopes the identifier to a room member, while the values supplied by NWM prevent
+/// delayed packets from an older network hosted by the same member from entering a newer one.
+struct WifiPacketSessionId {
+    MacAddress host_mac_address{};
+    u32 wlan_comm_id{};
+    u8 id{};
+    u32 network_id{};
+
+    [[nodiscard]] bool IsEmpty() const {
+        return host_mac_address == MacAddress{} && wlan_comm_id == 0 && id == 0 && network_id == 0;
+    }
+
+    friend bool operator==(const WifiPacketSessionId& lhs, const WifiPacketSessionId& rhs) {
+        return lhs.host_mac_address == rhs.host_mac_address &&
+               lhs.wlan_comm_id == rhs.wlan_comm_id && lhs.id == rhs.id &&
+               lhs.network_id == rhs.network_id;
+    }
+
+    friend bool operator!=(const WifiPacketSessionId& lhs, const WifiPacketSessionId& rhs) {
+        return !(lhs == rhs);
+    }
+};
+
+Packet& operator<<(Packet& packet, const WifiPacketSessionId& session_id);
+Packet& operator>>(Packet& packet, WifiPacketSessionId& session_id);
+
+/// Beacons are visible room-wide for discovery; every other WiFi frame is session-scoped.
+[[nodiscard]] inline bool ShouldRouteWifiPacket(bool is_beacon,
+                                                const WifiPacketSessionId& packet_session_id,
+                                                const WifiPacketSessionId& recipient_session_id) {
+    return is_beacon || packet_session_id == recipient_session_id;
+}
+
 /// A special MAC address that tells the room we're joining to assign us a MAC address
 /// automatically.
 constexpr MacAddress NoPreferredMac = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};

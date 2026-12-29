@@ -395,6 +395,7 @@ add_library(lime_core STATIC
     hle/service/nwm/uds_connection.h
     hle/service/nwm/uds_data.cpp
     hle/service/nwm/uds_data.h
+    hle/service/nwm/uds_receive_buffer.h
     hle/service/plgldr/plgldr.cpp
     hle/service/plgldr/plgldr.h
     hle/service/pm/pm.cpp
