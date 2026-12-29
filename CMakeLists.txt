@@ -70,6 +70,7 @@ CMAKE_DEPENDENT_OPTION(ENABLE_DEDICATED_ROOM "Enable generating dedicated room e
 
 option(ENABLE_WEB_SERVICE "Enable web services (telemetry, etc.)" ON)
 option(ENABLE_SCRIPTING "Enable RPC server for scripting" ON)
+option(ENABLE_QA_FRONTEND "Build the standalone headless QA frontend" OFF)
 
 option(ENABLE_CUBEB "Enables the cubeb audio backend" ON)
 option(ENABLE_OPENAL "Enables the OpenAL audio backend" ON)
@@ -79,6 +80,11 @@ option(ENABLE_LIBUSB "Enable libusb for GameCube Adapter support" ON)
 CMAKE_DEPENDENT_OPTION(ENABLE_SOFTWARE_RENDERER "Enables the software renderer" ON "NOT ANDROID" OFF)
 CMAKE_DEPENDENT_OPTION(ENABLE_OPENGL "Enables the OpenGL renderer" ON "NOT APPLE AND NOT (LINUX AND CMAKE_SYSTEM_PROCESSOR STREQUAL \"aarch64\")" OFF)
 option(ENABLE_VULKAN "Enables the Vulkan renderer" ON)
+
+if (ENABLE_QA_FRONTEND AND (ANDROID OR NOT ENABLE_SOFTWARE_RENDERER OR
+                            NOT ENABLE_SCRIPTING OR ENABLE_WEB_SERVICE))
+    message(FATAL_ERROR "The QA frontend requires desktop software rendering and scripting, with web services disabled.")
+endif()
 
 option(USE_DISCORD_PRESENCE "Enables Discord Rich Presence" OFF)
 

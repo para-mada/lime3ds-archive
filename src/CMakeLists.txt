@@ -184,6 +184,10 @@ if (ENABLE_SDL2_FRONTEND)
     add_subdirectory(lime_sdl)
 endif()
 
+if (ENABLE_QA_FRONTEND)
+    add_subdirectory(lime_qa)
+endif()
+
 if (ENABLE_QT)
     add_subdirectory(lime_qt)
 endif()
