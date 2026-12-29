@@ -31,7 +31,7 @@ namespace Core {
 PerfStats::PerfStats(u64 title_id) : title_id(title_id) {}
 
 PerfStats::~PerfStats() {
-    if (!Settings::values.record_frame_times || title_id == 0) {
+    if (!Settings::values.record_frame_times || title_id == 0 || current_index <= IgnoreFrames) {
         return;
     }
 
@@ -47,21 +47,23 @@ PerfStats::~PerfStats() {
     file.WriteString(stream.str());
 }
 
-void PerfStats::BeginSystemFrame() {
+void PerfStats::BeginSystemFrame(Clock::time_point now) {
     std::scoped_lock lock{object_mutex};
 
-    frame_begin = Clock::now();
+    frame_begin = now;
 }
 
-void PerfStats::EndSystemFrame() {
+void PerfStats::EndSystemFrame(Clock::time_point frame_end) {
     std::scoped_lock lock{object_mutex};
 
-    auto frame_end = Clock::now();
     const auto frame_time = frame_end - frame_begin;
+    const double frame_time_ms = std::chrono::duration<double, std::milli>(frame_time).count();
     if (current_index < perf_history.size()) {
-        perf_history[current_index++] =
-            std::chrono::duration<double, std::milli>(frame_time).count();
+        perf_history[current_index++] = frame_time_ms;
     }
+    recent_frame_times[recent_frame_index] = frame_time_ms;
+    recent_frame_index = (recent_frame_index + 1) % recent_frame_times.size();
+    recent_frame_count = std::min(recent_frame_count + 1, recent_frame_times.size());
     accumulated_frametime += frame_time;
     system_frames += 1;
 
@@ -87,10 +89,10 @@ double PerfStats::GetMeanFrametime() const {
     return sum / static_cast<double>(current_index - IgnoreFrames);
 }
 
-PerfStats::Results PerfStats::GetAndResetStats(microseconds current_system_time_us) {
+PerfStats::Results PerfStats::GetAndResetStats(microseconds current_system_time_us,
+                                             Clock::time_point now) {
     std::scoped_lock lock{object_mutex};
 
-    const auto now = Clock::now();
     // Walltime elapsed since stats were reset
     const auto interval = duration_cast<DoubleSecs>(now - reset_point).count();
 
@@ -98,8 +100,10 @@ PerfStats::Results PerfStats::GetAndResetStats(microseconds current_system_time_
 
     last_stats.system_fps = static_cast<double>(system_frames) / interval;
     last_stats.game_fps = static_cast<double>(game_frames) / interval;
-    last_stats.frametime = duration_cast<DoubleSecs>(accumulated_frametime).count() /
-                           static_cast<double>(system_frames);
+    last_stats.frametime = system_frames == 0
+                              ? 0.0
+                              : duration_cast<DoubleSecs>(accumulated_frametime).count() /
+                                    static_cast<double>(system_frames);
     last_stats.emulation_speed = system_us_per_second.count() / 1'000'000.0;
     last_stats.artic_transmitted = static_cast<double>(artic_transmitted) / interval;
     last_stats.artic_events.raw = artic_events.raw | prev_artic_event.raw;
@@ -133,10 +137,12 @@ double PerfStats::GetStableFrameTimeScale() const {
     std::scoped_lock lock{object_mutex};
 
     constexpr double FRAME_LENGTH_MILLIS = (1.0 / SCREEN_REFRESH_RATE) * 1000;
-    const size_t num_frames = std::min<size_t>(50UL, current_index + 1);
-    const double sum = std::accumulate(perf_history.begin() + current_index - num_frames,
-                                       perf_history.begin() + current_index, 0.0);
-    const double stable_frame_length = sum / num_frames;
+    if (recent_frame_count == 0) {
+        return 1.0;
+    }
+    const double sum = std::accumulate(recent_frame_times.begin(),
+                                      recent_frame_times.begin() + recent_frame_count, 0.0);
+    const double stable_frame_length = sum / recent_frame_count;
     return stable_frame_length / FRAME_LENGTH_MILLIS;
 }
 

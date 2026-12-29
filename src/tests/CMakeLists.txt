@@ -3,6 +3,7 @@ add_executable(tests
     common/file_util.cpp
     common/param_package.cpp
     core/core_timing.cpp
+    core/perf_stats.cpp
     core/file_sys/path_parser.cpp
     core/hle/kernel/hle_ipc.cpp
     core/memory/memory.cpp
@@ -12,6 +13,8 @@ add_executable(tests
     audio_core/hle/source.cpp
     audio_core/lle/lle.cpp
     audio_core/audio_fixures.h
+    audio_core/audio_timing.cpp
+    audio_core/dsp_output.cpp
     audio_core/decoder_tests.cpp
     video_core/shader/shader_jit_compiler.cpp
     audio_core/merryhime_3ds_audio/merry_audio/merry_audio.cpp

@@ -6,6 +6,7 @@ add_library(audio_core STATIC
     dsp_interface.h
     hle/aac_decoder.cpp
     hle/aac_decoder.h
+    hle/audio_timing.h
     hle/common.h
     hle/decoder.cpp
     hle/decoder.h

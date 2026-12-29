@@ -64,11 +64,12 @@ public:
         PerfArticEvents artic_events{};
     };
 
-    void BeginSystemFrame();
-    void EndSystemFrame();
+    void BeginSystemFrame(Clock::time_point now = Clock::now());
+    void EndSystemFrame(Clock::time_point now = Clock::now());
     void EndGameFrame();
 
-    Results GetAndResetStats(std::chrono::microseconds current_system_time_us);
+    Results GetAndResetStats(std::chrono::microseconds current_system_time_us,
+                             Clock::time_point now = Clock::now());
 
     Results GetLastStats();
 
@@ -113,6 +114,11 @@ private:
     /// regressions with code changes.
     std::array<double, 216000> perf_history{};
 
+    /// Live audio timing must keep updating after the diagnostic history fills up.
+    std::array<double, 50> recent_frame_times{};
+    std::size_t recent_frame_index = 0;
+    std::size_t recent_frame_count = 0;
+
     /// Point when the cumulative counters were reset
     Clock::time_point reset_point = Clock::now();
     /// System time when the cumulative counters were reset
@@ -139,7 +145,7 @@ private:
     Clock::duration previous_frame_length = Clock::duration::zero();
 
     /// Last recorded performance statistics.
-    Results last_stats;
+    Results last_stats{};
 };
 
 class FrameLimiter {

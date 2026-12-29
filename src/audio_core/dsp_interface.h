@@ -101,6 +101,8 @@ public:
 
     /// Select the sink to use based on sink type.
     void SetSink(SinkType sink_type, std::string_view audio_device);
+    /// Attach an already constructed sink, including sinks driven by an external callback loop.
+    void SetSink(std::unique_ptr<Sink> new_sink);
     /// Get the current sink
     Sink& GetSink();
     /// Enable/Disable audio stretching.

@@ -21,10 +21,14 @@ void DspInterface::SetSink(AudioCore::SinkType sink_type, std::string_view audio
     // Dispose of the current sink first to avoid contention.
     sink.reset();
 
-    sink = AudioCore::GetSinkDetails(sink_type).create_sink(audio_device);
+    SetSink(AudioCore::GetSinkDetails(sink_type).create_sink(audio_device));
+}
+
+void DspInterface::SetSink(std::unique_ptr<Sink> new_sink) {
+    sink = std::move(new_sink);
+    time_stretcher.SetOutputSampleRate(sink->GetNativeSampleRate());
     sink->SetCallback(
         [this](s16* buffer, std::size_t num_frames) { OutputCallback(buffer, num_frames); });
-    time_stretcher.SetOutputSampleRate(sink->GetNativeSampleRate());
 }
 
 Sink& DspInterface::GetSink() {
@@ -63,9 +67,13 @@ void DspInterface::OutputSample(std::array<s16, 2> sample) {
 }
 
 void DspInterface::OutputCallback(s16* buffer, std::size_t num_frames) {
+    if (num_frames == 0) {
+        return;
+    }
     // Determine if we should stretch based on the current emulation speed.
     const auto perf_stats = system.GetLastPerfStats();
-    const auto should_stretch = enable_time_stretching && perf_stats.emulation_speed <= 95;
+    // emulation_speed is a ratio: 1.0 is 100%.
+    const auto should_stretch = enable_time_stretching && perf_stats.emulation_speed <= 0.95;
     if (performing_time_stretching && !should_stretch) {
         // If we just stopped stretching, flush the stretcher before returning to normal output.
         flushing_time_stretcher = true;
@@ -87,7 +95,7 @@ void DspInterface::OutputCallback(s16* buffer, std::size_t num_frames) {
             // so that they do not bleed into the next time the stretcher is enabled.
             time_stretcher.Clear();
         }
-        frames_written += fifo.Pop(buffer, num_frames - frames_written);
+        frames_written += fifo.Pop(buffer + 2 * frames_written, num_frames - frames_written);
     }
 
     if (frames_written > 0) {

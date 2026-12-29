@@ -11,6 +11,7 @@
 #include <boost/serialization/weak_ptr.hpp>
 #include "audio_core/audio_types.h"
 #include "audio_core/hle/aac_decoder.h"
+#include "audio_core/hle/audio_timing.h"
 #include "audio_core/hle/common.h"
 #include "audio_core/hle/decoder.h"
 #include "audio_core/hle/hle.h"
@@ -419,10 +420,11 @@ void DspHle::Impl::AudioTickCallback(s64 cycles_late) {
     // Reschedule recurrent event
     const double time_scale =
         Settings::values.enable_realtime_audio
-            ? std::clamp(Core::System::GetInstance().GetStableFrameTimeScale(),
-                         100. / Settings::values.frame_limit.GetValue(), 3.0)
+            ? HLE::GetAudioTimeScale(Core::System::GetInstance().GetStableFrameTimeScale(),
+                                    Settings::values.frame_limit.GetValue())
             : 1.0;
-    s64 adjusted_ticks = static_cast<s64>(audio_frame_ticks / time_scale - cycles_late);
+    const s64 adjusted_ticks =
+        std::max<s64>(1, static_cast<s64>(audio_frame_ticks / time_scale) - cycles_late);
     core_timing.ScheduleEvent(adjusted_ticks, tick_event);
 }
 
