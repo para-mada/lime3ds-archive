@@ -5,6 +5,7 @@ build-*/
 
 # NSIS built executables
 src/installer/*.exe
+artifacts/
 
 # Generated source files
 src/common/scm_rev.cpp

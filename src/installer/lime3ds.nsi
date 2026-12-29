@@ -5,7 +5,7 @@
 ; Usage:
 ;   get the latest nsis: https://nsis.sourceforge.io/Download
 ;   probably also want vscode extension: https://marketplace.visualstudio.com/items?itemName=idleberg.nsis
-;   makensis /DPRODUCT_VERSION=<release-name> /DPRODUCT_VARIANT=<msvc/msys2> <this-script>
+;   makensis /DPRODUCT_VERSION=<release-name> /DPRODUCT_VARIANT=<msvc/mingw> <this-script>
 
 ; Require /DPRODUCT_VERSION=<release-name> to makensis.
 !ifndef PRODUCT_VERSION
@@ -17,16 +17,19 @@
   !error "PRODUCT_VARIANT must be defined"
 !endif
 
-!define PRODUCT_NAME "Lime3DS"
-!define PRODUCT_PUBLISHER "Lime3DS Emulator Developers"
-!define PRODUCT_WEB_SITE "https://lime3ds.github.io/"
+!define PRODUCT_NAME "LimoMada3DS"
+!define PRODUCT_EXE "limomada3ds.exe"
+!define PRODUCT_PUBLISHER "LimoMada3DS contributors"
+!define PRODUCT_WEB_SITE "https://masters.paramada.net"
 !define PRODUCT_DIR_REGKEY "Software\Microsoft\Windows\CurrentVersion\App Paths\${PRODUCT_NAME}.exe"
 !define PRODUCT_UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${PRODUCT_NAME}"
 
-!define BINARY_SOURCE_DIR "..\..\build\bundle"
+!ifndef BINARY_SOURCE_DIR
+  !define BINARY_SOURCE_DIR "..\..\build\windows-mingw-relwithdebinfo\bundle"
+!endif
 
 Name "${PRODUCT_NAME}"
-OutFile "lime3ds-${PRODUCT_VERSION}-windows-${PRODUCT_VARIANT}-installer.exe"
+OutFile "LimoMada3DS-${PRODUCT_VERSION}-windows-${PRODUCT_VARIANT}-installer.exe"
 SetCompressor /SOLID lzma
 ShowInstDetails show
 ShowUnInstDetails show
@@ -46,7 +49,7 @@ ShowUnInstDetails show
 !include "nsDialogs.nsh"
 
 ; MUI Settings
-!define MUI_ICON "../../dist/lime.ico"
+!define MUI_ICON "../../dist/limomada3ds.ico"
 !define MUI_UNICON "${NSISDIR}\Contrib\Graphics\Icons\modern-uninstall.ico"
 
 ; License page
@@ -160,11 +163,11 @@ Section "Base"
   !insertmacro UPDATE_DISPLAYNAME
 
   ; Create start menu and desktop shortcuts
-  ; This needs to be done after Dolphin.exe is copied
+  ; This needs to be done after the application is copied.
   CreateDirectory "$SMPROGRAMS\${PRODUCT_NAME}"
-  CreateShortCut "$SMPROGRAMS\${PRODUCT_NAME}\$DisplayName.lnk" "$INSTDIR\lime3ds.exe"
+  CreateShortCut "$SMPROGRAMS\${PRODUCT_NAME}\$DisplayName.lnk" "$INSTDIR\${PRODUCT_EXE}"
   ${If} $DesktopShortcut == 1
-    CreateShortCut "$DESKTOP\$DisplayName.lnk" "$INSTDIR\lime3ds.exe"
+    CreateShortCut "$DESKTOP\$DisplayName.lnk" "$INSTDIR\${PRODUCT_EXE}"
   ${EndIf}
 
   ; ??
@@ -181,12 +184,12 @@ SectionEnd
 Section -Post
   WriteUninstaller "$INSTDIR\uninst.exe"
 
-  WriteRegStr SHCTX "${PRODUCT_DIR_REGKEY}" "" "$INSTDIR\lime3ds.exe"
+  WriteRegStr SHCTX "${PRODUCT_DIR_REGKEY}" "" "$INSTDIR\${PRODUCT_EXE}"
 
   ; Write metadata for add/remove programs applet
   WriteRegStr SHCTX "${PRODUCT_UNINST_KEY}" "DisplayName" "$DisplayName"
   WriteRegStr SHCTX "${PRODUCT_UNINST_KEY}" "UninstallString" "$INSTDIR\uninst.exe /$MultiUser.InstallMode"
-  WriteRegStr SHCTX "${PRODUCT_UNINST_KEY}" "DisplayIcon" "$INSTDIR\lime3ds.exe"
+  WriteRegStr SHCTX "${PRODUCT_UNINST_KEY}" "DisplayIcon" "$INSTDIR\${PRODUCT_EXE}"
   WriteRegStr SHCTX "${PRODUCT_UNINST_KEY}" "DisplayVersion" "${PRODUCT_VERSION}"
   WriteRegStr SHCTX "${PRODUCT_UNINST_KEY}" "URLInfoAbout" "${PRODUCT_WEB_SITE}"
   WriteRegStr SHCTX "${PRODUCT_UNINST_KEY}" "Publisher" "${PRODUCT_PUBLISHER}"
@@ -194,7 +197,7 @@ Section -Post
   ${GetSize} "$INSTDIR" "/S=0K" $0 $1 $2
   IntFmt $0 "0x%08X" $0
   WriteRegDWORD SHCTX "${PRODUCT_UNINST_KEY}" "EstimatedSize" "$0"
-  WriteRegStr SHCTX "${PRODUCT_UNINST_KEY}" "Comments" "3DS emulator based on Citra"
+  WriteRegStr SHCTX "${PRODUCT_UNINST_KEY}" "Comments" "Nintendo 3DS emulator based on Lime3DS and Citra"
 SectionEnd
 
 Section Uninstall
@@ -208,9 +211,14 @@ Section Uninstall
 
   ; Be a bit careful to not delete files a user may have put into the install directory.
   Delete "$INSTDIR\*.dll"
+  Delete "$INSTDIR\${PRODUCT_EXE}"
   Delete "$INSTDIR\lime3ds.exe"
   Delete "$INSTDIR\lime3ds-room.exe"
+  Delete "$INSTDIR\lime-qa.exe"
+  Delete "$INSTDIR\LimoMada con protecciones.cmd"
   Delete "$INSTDIR\license.txt"
+  Delete "$INSTDIR\limomada-updater.ps1"
+  Delete "$INSTDIR\limomada-version.json"
   Delete "$INSTDIR\qt.conf"
   Delete "$INSTDIR\README.md"
   Delete "$INSTDIR\uninst.exe"

@@ -25,3 +25,45 @@ Ejecuta `.\scripts\Easy-Launch.ps1`. Busca `limomada3ds.exe`, abre un selector l
 LimoMada3DS puede requerir archivos del sistema extraídos legalmente de tu propia consola. Consulta la documentación incluida/original de Lime3DS y colócalos en el directorio de usuario que LimoMada3DS abre desde su menú; este repositorio no incluye ni obtiene ROMs, claves o firmware.
 
 La licencia GPL y los avisos originales permanecen en `license.txt` y en sus archivos fuente.
+
+## Instalador de Windows
+
+Instala [NSIS 3](https://nsis.sourceforge.io/Download) y ejecuta:
+
+```powershell
+.\scripts\Create-Installer.ps1 -Version 1.0.0
+```
+
+El script compila el bundle, valida que contenga `limomada3ds.exe` y crea
+`artifacts\LimoMada3DS-1.0.0-windows-mingw-installer.exe`. Si el bundle ya está listo, usa
+`-SkipBuild` para generar solamente el instalador.
+
+## Distribucion y actualizaciones propias
+
+El instalador incluye un auxiliar PowerShell que consulta
+`https://masters.paramada.net/updates/limomada/windows/latest.json`.
+El menu de actualizaciones existente usa ese auxiliar, sin GitHub ni Qt Installer Framework.
+Una actualizacion valida version, URL HTTPS del mismo servidor, tamano y SHA-256; espera
+a que termine el emulador y abre el instalador para que el usuario confirme la instalacion.
+No instala silenciosamente. Los errores quedan en
+`%LOCALAPPDATA%/LimoMada3DS/updates/updater-error.log`.
+Las versiones anteriores sin auxiliar requieren una instalacion manual inicial.
+
+```powershell
+.\scripts\Create-Installer.ps1 -Version 1.0.1
+.\scripts\Publish-Update.ps1
+```
+
+`Create-Installer.ps1` genera el EXE y `artifacts/latest.json`. El publicador sube por
+SSH a `ubuntu@masters.paramada.net:/var/www/pokemada/updates/limomada/windows`, verifica
+el hash y publica el manifiesto al final. `-WhatIf` valida sin subir.
+Usa una version nueva para cada release; conserva las versiones publicadas.
+El paquete contiene el emulador, DLL, licencia, recursos y updater, sin ROMs, claves,
+firmware ni datos del usuario. Publica el codigo fuente correspondiente junto al binario.
+
+
+## Sala dedicada de Masters
+
+Servidor de conexion directa: masters.paramada.net, puerto UDP 24872.
+Sala: Masters - LimoMada3DS, 16 plazas, sin contrasena, sin lobby externo.
+Configuracion reproducible y operaciones: scripts/room/README.md.
