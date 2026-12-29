@@ -5,6 +5,7 @@
 #pragma once
 
 #include <array>
+#include <chrono>
 #include <functional>
 #include <span>
 #include "common/common_types.h"
@@ -15,7 +16,38 @@ enum class PacketType : u32 {
     Undefined = 0,
     ReadMemory = 1,
     WriteMemory = 2,
+    // Address/length request, one-byte reply: 1 allowed, 0 denied. Never writes memory.
+    QueryWritePermission = 3,
+    // Read-only loader identity. Empty response until a supported loader publishes it.
+    QueryRuntimeInfo = 4,
+    QueryCpuWriteTrace = 5,
+    QueryTraceManifest = 6,
+    QueryCpuWriteTraceV2 = 7,
+    QueryCpuWriteTraceV3 = 8,
+    QueryCroRevision = 9,
+    QueryObservations = 10,
+    InsertSmPc = 11,
+    RemoveSmPc = 12,
+    CheckSmPcRemoval = 13,
+    RemoveSmPcPersisted = 14,
+    CheckSmPcPersistedRemoval = 15,
+    InsertSmPcPersisted = 16,
+    CheckSmPcPersistedInsertion = 17,
+    ReserveSmPcInsert = 18,
+    ReserveSmPcRemoval = 19,
+    ResumeSmPcInsert = 20,
+    ResumeSmPcRemoval = 21,
+    QuerySmScene = 22,
+    ReviveSmPartyPokemon = 23,
+    // Empty request. Verified Luna sessions return an epoch and cumulative turn confirmations.
+    QuerySmCoachTurn = 24,
+    // Empty local request. Returns the current overworld zone and place label when known.
+    QuerySmLocation = 25,
 };
+
+constexpr bool IsSmPcTransfer(PacketType type) {
+    return type >= PacketType::ReserveSmPcInsert && type <= PacketType::ResumeSmPcRemoval;
+}
 
 struct PacketHeader {
     u32 version;
@@ -56,6 +88,8 @@ public:
         return header.packet_size;
     }
 
+    std::chrono::steady_clock::time_point ReceivedAt() const { return received_at; }
+
     const PacketHeader& GetHeader() const {
         return header;
     }
@@ -76,6 +110,7 @@ private:
     void HandleReadMemory(u32 address, u32 data_size);
     void HandleWriteMemory(u32 address, std::span<const u8> data);
 
+    const std::chrono::steady_clock::time_point received_at = std::chrono::steady_clock::now();
     struct PacketHeader header;
     std::array<u8, MAX_PACKET_DATA_SIZE> packet_data;
 

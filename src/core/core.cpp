@@ -44,6 +44,7 @@
 #include "core/hw/aes/key.h"
 #include "core/loader/loader.h"
 #include "core/movie.h"
+#include "core/rpc/sm_scene.h"
 #ifdef ENABLE_SCRIPTING
 #include "core/rpc/server.h"
 #endif
@@ -147,6 +148,13 @@ System::ResultStatus System::RunLoop(bool tight_loop) {
     default:
         break;
     }
+
+#ifdef ENABLE_SCRIPTING
+    if (rpc_server) rpc_server->ProcessSmPcRequest();
+    if (rpc_server && rpc_server->SmCoachTurnRequested()) {
+        rpc_server->ObserveSmCoachTurn(static_cast<u32>(gpu->Renderer().GetCurrentFrame()));
+    }
+#endif
 
     // All cores should have executed the same amount of ticks. If this is not the case an event was
     // scheduled with a cycles_into_future smaller then the current downcount.
@@ -586,6 +594,23 @@ void System::RegisterSoftwareKeyboard(std::shared_ptr<Frontend::SoftwareKeyboard
 
 void System::RegisterImageInterface(std::shared_ptr<Frontend::ImageInterface> image_interface) {
     registered_image_interface = std::move(image_interface);
+}
+
+void System::PublishRpcRuntimeInfo([[maybe_unused]] u64 program_id,
+                                   [[maybe_unused]] u32 text_address,
+                                   [[maybe_unused]] std::span<const u8> text) {
+#ifdef ENABLE_SCRIPTING
+    if (rpc_server) {
+        rpc_server->PublishRuntimeInfo(program_id, text_address, text);
+    }
+#endif
+}
+
+RPC::SmSceneSnapshot System::ObserveSmScene([[maybe_unused]] bool inspect_party_menu) {
+#ifdef ENABLE_SCRIPTING
+    if (rpc_server) return rpc_server->ObserveSmScene(inspect_party_menu);
+#endif
+    return {};
 }
 
 void System::Shutdown(bool is_deserializing) {

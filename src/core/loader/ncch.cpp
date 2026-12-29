@@ -148,6 +148,11 @@ ResultStatus AppLoader_NCCH::LoadExec(std::shared_ptr<Kernel::Process>& process)
             return patch_result;
 
         codeset->entrypoint = codeset->CodeSegment().addr;
+        const auto& text_segment = codeset->CodeSegment();
+        if (text_segment.offset <= code.size() && text_segment.size <= code.size() - text_segment.offset) {
+            system.PublishRpcRuntimeInfo(program_id, text_segment.addr,
+                std::span<const u8>{code.data() + text_segment.offset, text_segment.size});
+        }
         codeset->memory = std::move(code);
 
         process = system.Kernel().CreateProcess(std::move(codeset));

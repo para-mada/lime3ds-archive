@@ -23,8 +23,8 @@ Server::Server(Core::System& system_) : rpc_server{system_} {
 }
 
 Server::~Server() {
+    rpc_server.Stop();
     udp_server.reset();
-    NewRequestCallback(nullptr); // Notify the RPC server to end
 }
 
 void Server::NewRequestCallback(std::unique_ptr<RPC::Packet> new_request) {

@@ -22,6 +22,15 @@ public:
     ~Server();
 
     void NewRequestCallback(std::unique_ptr<Packet> new_request);
+    void ProcessSmPcRequest() { rpc_server.ProcessSmPcRequest(); }
+    bool SmCoachTurnRequested() const { return rpc_server.SmCoachTurnRequested(); }
+    void ObserveSmCoachTurn(u32 frame) { rpc_server.ObserveSmCoachTurn(frame); }
+    SmSceneSnapshot ObserveSmScene(bool inspect_party_menu) {
+        return rpc_server.ObserveSmScene(inspect_party_menu);
+    }
+    void PublishRuntimeInfo(u64 program_id, u32 text_address, std::span<const u8> text) {
+        rpc_server.PublishRuntimeInfo(program_id, text_address, text);
+    }
 
 private:
     RPCServer rpc_server;

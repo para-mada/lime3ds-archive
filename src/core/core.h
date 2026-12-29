@@ -7,6 +7,7 @@
 #include <atomic>
 #include <memory>
 #include <mutex>
+#include <span>
 #include <string>
 #include <boost/optional.hpp>
 #include <boost/serialization/version.hpp>
@@ -35,6 +36,7 @@ class DspInterface;
 
 namespace Core::RPC {
 class Server;
+struct SmSceneSnapshot;
 }
 
 namespace Service {
@@ -320,6 +322,10 @@ public:
     [[nodiscard]] Loader::AppLoader& GetAppLoader() const {
         return *app_loader;
     }
+
+    void PublishRpcRuntimeInfo(u64 program_id, u32 text_address, std::span<const u8> text);
+    // Read-only guest snapshot, on the emulation thread.
+    RPC::SmSceneSnapshot ObserveSmScene(bool inspect_party_menu);
 
     /// Frontend Applets
 

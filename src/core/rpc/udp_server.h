@@ -6,10 +6,14 @@
 
 #include <functional>
 #include <memory>
+#include "common/common_types.h"
 
 namespace Core::RPC {
 
 class Packet;
+
+// Returns the QA loopback port, or zero if no override was requested.
+u16 ReadLoopbackPortForTesting();
 
 class UDPServer {
 public:

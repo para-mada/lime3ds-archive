@@ -10,6 +10,7 @@ add_executable(tests
     core/hle/kernel/hle_ipc.cpp
     core/memory/cro_trace.cpp
     core/memory/memory.cpp
+    core/memory/rpc_write_policy.cpp
     core/memory/sm_store_receipt.cpp
     core/memory/vm_manager.cpp
     precompiled_headers.h
@@ -36,6 +37,10 @@ target_link_libraries(tests PRIVATE ${PLATFORM_LIBRARIES} catch2 nihstro-headers
 if(TARGET dynarmic)
     target_sources(tests PRIVATE core/memory/cpu_write_trace.cpp)
     target_link_libraries(tests PRIVATE dynarmic)
+endif()
+
+if(ENABLE_SCRIPTING)
+    target_sources(tests PRIVATE core/memory/rpc_diagnostics.cpp)
 endif()
 
 if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_CXX_COMPILER_VERSION VERSION_GREATER_EQUAL 15)

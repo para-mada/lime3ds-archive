@@ -11,7 +11,9 @@ namespace Core::RPC {
 Packet::Packet(const PacketHeader& header_, u8* data,
                std::function<void(Packet&)> send_reply_callback_)
     : header{header_}, send_reply_callback{std::move(send_reply_callback_)} {
-    std::memcpy(packet_data.data(), data, std::min(header.packet_size, MAX_PACKET_DATA_SIZE));
+    if (header.packet_size != 0) {
+        std::memcpy(packet_data.data(), data, std::min(header.packet_size, MAX_PACKET_DATA_SIZE));
+    }
 }
 
 Packet::~Packet() = default;
