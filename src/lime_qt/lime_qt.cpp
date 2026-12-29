@@ -75,6 +75,7 @@
 #include "lime_qt/game_list.h"
 #include "lime_qt/hotkeys.h"
 #include "lime_qt/lime_qt.h"
+#include "lime_qt/limomada_profile.h"
 #include "lime_qt/loading_screen.h"
 #include "lime_qt/movie/movie_play_dialog.h"
 #include "lime_qt/movie/movie_record_dialog.h"
@@ -314,7 +315,9 @@ GMainWindow::GMainWindow(Core::System& system_)
         }
     }
 
+#ifndef Q_OS_WIN
     CheckForMigration();
+#endif
 
 #ifdef __unix__
     SetGamemodeEnabled(Settings::values.enable_gamemode.GetValue());
@@ -3702,6 +3705,23 @@ void LaunchQtFrontend(int argc, char* argv[]) {
 #endif
 
     QApplication app(argc, argv);
+#ifdef Q_OS_WIN
+    QDir profile;
+    const QDir roaming(QString::fromStdString(FileUtil::AppDataRoamingDirectory()));
+    auto error = LimoMadaIntegration::InitializeProfile(
+        QDir(QCoreApplication::applicationDirPath()), roaming, profile);
+    if (error.isEmpty()) {
+        const auto path = profile.absolutePath().toStdString() + '/';
+        FileUtil::SetUserPath(path);
+        if (FileUtil::GetUserPath(FileUtil::UserPath::UserDir) != path) {
+            error = QStringLiteral("No se pudo abrir el perfil de LimoMada en %1.").arg(profile.path());
+        }
+    }
+    if (!error.isEmpty()) {
+        QMessageBox::critical(nullptr, QStringLiteral("LimoMada3DS"), error);
+        ExitQtFrontend(1);
+    }
+#endif
 
     // Required when using .qrc resources from within a static library.
     // See https://doc.qt.io/qt-5/resources.html#using-resources-in-a-library
