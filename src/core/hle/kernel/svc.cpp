@@ -1927,6 +1927,13 @@ u32 SVC::ConvertVaToPa(u32 addr) {
 
 Result SVC::MapProcessMemoryEx(Handle dst_process_handle, u32 dst_address,
                                Handle src_process_handle, u32 src_address, u32 size) {
+    // The original 3GX ABI passes the destination handle in R0. V2 uses R0 as a
+    // version marker and moves that handle to R6, after the flags in R5.
+    constexpr u32 version_2_marker = 0xFFFFFFF2;
+    if (dst_process_handle == version_2_marker) {
+        dst_process_handle = GetReg(6);
+    }
+
     std::shared_ptr<Process> dst_process =
         kernel.GetCurrentProcess()->handle_table.Get<Process>(dst_process_handle);
     std::shared_ptr<Process> src_process =
