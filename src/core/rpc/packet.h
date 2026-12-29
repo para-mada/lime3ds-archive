@@ -43,6 +43,7 @@ enum class PacketType : u32 {
     QuerySmCoachTurn = 24,
     // Empty local request. Returns the current overworld zone and place label when known.
     QuerySmLocation = 25,
+    QuerySmVerifiedKo = 26,
 };
 
 constexpr bool IsSmPcTransfer(PacketType type) {

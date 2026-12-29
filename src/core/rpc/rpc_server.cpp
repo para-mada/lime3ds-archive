@@ -19,6 +19,7 @@
 #include "core/rpc/sm_pc_save.h"
 #include "core/rpc/sm_party_revive.h"
 #include "core/rpc/sm_pc_slot.h"
+#include "core/rpc/sm_ko_journal.h"
 
 namespace Core::RPC {
 
@@ -75,6 +76,10 @@ void RPCServer::PublishRuntimeInfo(u64 program_id, u32 text_address, std::span<c
     runtime_info = encoded;
     runtime_program_id = program_id;
     runtime_info_available = true;
+    std::scoped_lock journal_lock{ko_mutex};
+    ko_journal.reset();
+    ko_owner.reset();
+    observe_ko = IdentifySmTitle(encoded) == SmTitle::Moon;
 }
 
 void RPCServer::HandleRuntimeInfo(Packet& packet) {
@@ -544,7 +549,42 @@ SmSceneSnapshot RPCServer::ObserveSmScene(bool inspect_party_menu) {
     return InspectSmScene(system, title, inspect_party_menu);
 }
 
+void RPCServer::PollSmKo() {
+    if (!observe_ko.load(std::memory_order_relaxed)) return;
+    std::scoped_lock lock{ko_mutex};
+    if (!observe_ko) return;
+    try {
+        auto process = ko_owner.lock();
+        if (!process || process != system.Kernel().GetProcessById(process->process_id)) {
+            ko_journal.reset();
+            process = system.Kernel().GetCurrentProcess();
+            if (!process || !process->codeset ||
+                process->codeset->program_id != static_cast<u64>(SmTitle::Moon)) return;
+            ko_owner = process;
+            ko_journal = std::make_unique<SmKoJournal>(system, NextCoachEpoch());
+        }
+        ko_journal->Poll(*process);
+    } catch (const std::exception& ex) {
+        LOG_ERROR(RPC_Server, "KO observation stopped: {}", ex.what());
+        ko_journal.reset();
+        observe_ko = false;
+    }
+}
+
+void RPCServer::HandleSmKo(Packet& packet) {
+    u64_le after{};
+    std::memcpy(&after, packet.GetPacketData().data(), sizeof(after));
+    packet.SetPacketDataSize(0);
+    {
+        std::scoped_lock lock{ko_mutex};
+        if (ko_journal && !ko_owner.expired()) ko_journal->Reply(packet, after);
+    }
+    packet.SendReply();
+}
+
 void RPCServer::ProcessSmPcRequest() {
+    // Called at the existing emulation-thread safe point, even with no pending PC request.
+    PollSmKo();
     std::scoped_lock lock{sm_pc_mutex};
     if (!sm_pc_request || sm_pc_request->complete) return;
     auto& request = *sm_pc_request;
@@ -722,6 +762,7 @@ bool RPCServer::ValidatePacket(const PacketHeader& packet_header) {
             return packet_header.packet_size == 268;
         case PacketType::QueryCroRevision:
             return packet_header.packet_size == sizeof(u64) * 2;
+        case PacketType::QuerySmVerifiedKo:
         case PacketType::QueryObservations:
             return packet_header.packet_size == sizeof(u64);
         case PacketType::QuerySmScene:
@@ -756,6 +797,10 @@ void RPCServer::HandleSingleRequest(std::unique_ptr<Packet> request_packet) {
     const auto packet_data = request_packet->GetPacketData();
 
     if (ValidatePacket(request_packet->GetHeader())) {
+        if (request_packet->GetPacketType() == PacketType::QuerySmVerifiedKo) {
+            HandleSmKo(*request_packet);
+            return;
+        }
         if (request_packet->GetPacketType() == PacketType::QuerySmCoachTurn) {
             HandleSmCoachTurn(*request_packet);
             return;

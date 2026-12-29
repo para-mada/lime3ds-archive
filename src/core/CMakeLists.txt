@@ -514,6 +514,8 @@ if (ENABLE_SCRIPTING)
         rpc/sm_party_revive.h
         rpc/sm_scene.cpp
         rpc/sm_scene.h
+        rpc/sm_ko_journal.cpp
+        rpc/sm_ko_journal.h
         rpc/server.cpp
         rpc/server.h
         rpc/udp_server.cpp

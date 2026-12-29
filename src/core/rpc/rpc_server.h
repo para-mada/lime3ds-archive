@@ -26,6 +26,7 @@ class System;
 namespace Core::RPC {
 
 class Packet;
+class SmKoJournal;
 struct PacketHeader;
 enum class PacketType : u32;
 
@@ -50,6 +51,8 @@ private:
     void HandleReadMemory(Packet& packet, u32 address, u32 data_size);
     void HandleSmPcInsert(Packet& packet);
     void HandleSmCoachTurn(Packet& packet);
+    void PollSmKo();
+    void HandleSmKo(Packet& packet);
     void HandleRuntimeInfo(Packet& packet);
     void HandleCpuWriteTrace(Packet& packet, u64 after);
     void HandleTraceManifest(Packet& packet);
@@ -96,6 +99,11 @@ private:
     std::optional<u32> coach_last_discovery;
     VAddr coach_adapter{};
     SmCoachTurnTracker coach_turn_tracker;
+
+    std::mutex ko_mutex;
+    std::unique_ptr<SmKoJournal> ko_journal;
+    std::weak_ptr<Kernel::Process> ko_owner;
+    std::atomic<bool> observe_ko{false};
 
     Core::System& system;
     std::mutex runtime_info_mutex;

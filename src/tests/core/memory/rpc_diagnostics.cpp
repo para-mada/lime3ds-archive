@@ -577,6 +577,20 @@ TEST_CASE("RPC packs actual SM receipt bytes within the diagnostic UDP budget", 
 }
 #endif
 
+TEST_CASE("KO journal rejects inactive, malformed and unverified sessions", "[rpc-ko]") {
+    using Type = Core::RPC::PacketType;
+    Core::System system;
+    Core::RPC::RPCServer server{system};
+    static_assert(static_cast<u32>(Type::QuerySmVerifiedKo) == 26);
+    CHECK(Query(server, Type::QuerySmVerifiedKo).empty());
+    CHECK(QueryWithData(server, Type::QuerySmVerifiedKo, {}).empty());
+    CHECK(QueryWithData(server, Type::QuerySmVerifiedKo, std::vector<u8>(9)).empty());
+    const std::array<u8, 3> text{'a', 'b', 'c'};
+    server.PublishRuntimeInfo(0x0004000000175e00ULL, 0x100000, text);
+    server.ProcessSmPcRequest();
+    CHECK(Query(server, Type::QuerySmVerifiedKo).empty());
+}
+
 TEST_CASE("Stopped SM PC request expires within the client deadline", "[rpc-pc-deadline]") {
     using namespace std::chrono_literals;
     std::promise<u32> reply;
