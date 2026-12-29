@@ -236,7 +236,8 @@ void GameList::OnTextChanged(const QString& new_text) {
                 const QString file_path =
                     child->data(GameListItemPath::FullPathRole).toString().toLower();
                 const QString file_title =
-                    child->data(GameListItemPath::LongTitleRole).toString().toLower();
+                    child->data(GameListItemPath::LongTitleRole).toString().toLower() + QLatin1Char(' ') +
+                    child->data(GameListItemPath::OriginalFileNameRole).toString().toLower();
                 const QString file_program_id =
                     child->data(GameListItemPath::ProgramIdRole).toString().toLower();
 
@@ -433,7 +434,52 @@ bool GameList::IsEmpty() const {
     return !item_model->invisibleRootItem()->hasChildren();
 }
 
+// Match only visible, runnable copies from this scan. Randomized games can share
+// a title ID, so a title ID alone must never collapse two different files.
+static void GroupCartridgeCopies(QStandardItem* folder) {
+    using Item = GameListItemPath;
+    QHash<QString, QStandardItem*> copies;
+    for (int row = 0; row < folder->rowCount(); ++row) {
+        auto* item = folder->child(row);
+        const auto path = item->data(Item::FullPathRole).toString();
+        if (!item->data(Item::EncryptionNoticeRole).isValid() &&
+            path.endsWith(QStringLiteral(" - LimoMada.cci"), Qt::CaseInsensitive)) {
+            copies.insert(path.toCaseFolded(), item);
+        }
+    }
+
+    for (int row = folder->rowCount() - 1; row >= 0 && !copies.isEmpty(); --row) {
+        const auto* source = folder->child(row);
+        const auto id = source->data(Item::ProgramIdRole).toULongLong();
+        if (!id)
+            continue;
+        const QString path = source->data(Item::FullPathRole).toString();
+        if (!source->data(Item::EncryptionNoticeRole).isValid() ||
+            !path.endsWith(QStringLiteral(".3ds"), Qt::CaseInsensitive))
+            continue;
+        const QString expected = path.chopped(4) + QStringLiteral(" - LimoMada.cci");
+        auto* copy = copies.value(expected.toCaseFolded());
+        if (!copy || copy->data(Item::ProgramIdRole).toULongLong() != id)
+            continue;
+        const auto size = [folder](int index) {
+            return folder->child(index, GameList::COLUMN_SIZE)->data(GameListItemSize::SizeRole);
+        };
+        if (size(row) != size(copy->row()))
+            continue;
+
+        copy->setData(QFileInfo(path).fileName(), Item::OriginalFileNameRole);
+        copy->setToolTip(QObject::tr("Copia de %1").arg(path));
+        folder->removeRow(row);
+    }
+}
+
 void GameList::DonePopulating(const QStringList& watch_list) {
+    for (int row = 0; row < item_model->rowCount(); ++row) {
+        auto* folder = item_model->item(row);
+        if (folder->type() == static_cast<int>(GameListItemType::CustomDir)) {
+            GroupCartridgeCopies(folder);
+        }
+    }
     emit ShowList(!IsEmpty());
 
     item_model->invisibleRootItem()->appendRow(new GameListAddDir());

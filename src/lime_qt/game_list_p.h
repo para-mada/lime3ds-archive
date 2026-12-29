@@ -12,6 +12,7 @@
 #include <vector>
 #include <QCoreApplication>
 #include <QFileInfo>
+#include <QPainter>
 #include <QImage>
 #include <QObject>
 #include <QRunnable>
@@ -64,6 +65,19 @@ static QPixmap GetDefaultIcon(bool large) {
     int size = large ? 48 : 24;
     QPixmap icon(size, size);
     icon.fill(Qt::transparent);
+    return icon;
+}
+
+static QPixmap GetLockedGameIcon(bool large) {
+    QPixmap icon = GetDefaultIcon(large);
+    QPainter painter(&icon);
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.setWindow(0, 0, 24, 24);
+    const QColor color(124, 133, 148);
+    painter.setPen(QPen(color, 2));
+    painter.drawRoundedRect(8, 4, 8, 12, 4, 4);
+    painter.setBrush(color);
+    painter.drawRoundedRect(5, 10, 14, 10, 2, 2);
     return icon;
 }
 
@@ -161,9 +175,12 @@ public:
     static constexpr int LongTitleRole = SortRole + 5;
     static constexpr int MediaTypeRole = SortRole + 6;
 
+    static constexpr int EncryptionNoticeRole = SortRole + 7;
+    static constexpr int OriginalFileNameRole = SortRole + 8;
+
     GameListItemPath() = default;
     GameListItemPath(const QString& game_path, std::span<const u8> smdh_data, u64 program_id,
-                     u64 extdata_id, Service::FS::MediaType media_type) {
+                     u64 extdata_id, Service::FS::MediaType media_type, bool is_encrypted) {
         setData(type(), TypeRole);
         setData(game_path, FullPathRole);
         setData(qulonglong(program_id), ProgramIdRole);
@@ -178,6 +195,20 @@ public:
 
         bool large = UISettings::values.game_list_icon_size.GetValue() ==
                      UISettings::GameListIconSize::LargeIcon;
+
+        if (is_encrypted) {
+            const QFileInfo file(game_path);
+            const auto notice = QObject::tr("ROM cifrada · Necesitas una ROM sin cifrar");
+            setData(file.fileName(), TitleRole);
+            setData(notice, LongTitleRole);
+            setData(notice, EncryptionNoticeRole);
+            setToolTip(file.fileName() + QLatin1Char('\n') + notice);
+            if (UISettings::values.game_list_icon_size.GetValue() !=
+                UISettings::GameListIconSize::NoIcon) {
+                setData(GetLockedGameIcon(large), Qt::DecorationRole);
+            }
+            return;
+        }
 
         if (!Loader::IsValidSMDH(smdh_data)) {
             // SMDH is not valid, set a default icon
@@ -211,6 +242,17 @@ public:
 
     QVariant data(int role) const override {
         if (role == Qt::DisplayRole || role == SortRole) {
+            const auto notice = GameListItem::data(EncryptionNoticeRole);
+            if (notice.isValid()) {
+                const auto name = GameListItem::data(TitleRole).toString();
+                if (role == SortRole)
+                    return name.toLower();
+                const bool compact = UISettings::values.game_list_single_line_mode ||
+                                     UISettings::values.game_list_row_2.GetValue() ==
+                                         UISettings::GameListText::NoText;
+                return QString(name + (compact ? QStringLiteral("  ·  ") : QStringLiteral("\n")) +
+                               notice.toString());
+            }
             std::string path, filename, extension;
             Common::SplitPath(data(FullPathRole).toString().toStdString(), &path, &filename,
                               &extension);
@@ -296,11 +338,12 @@ public:
 class GameListItemRegion : public GameListItem {
 public:
     GameListItemRegion() = default;
-    explicit GameListItemRegion(std::span<const u8> smdh_data) {
+    GameListItemRegion(std::span<const u8> smdh_data, bool is_encrypted) {
         setData(type(), TypeRole);
 
         if (!Loader::IsValidSMDH(smdh_data)) {
-            setText(QObject::tr("Invalid region"));
+            if (!is_encrypted)
+                setText(QObject::tr("Invalid region"));
             return;
         }
 

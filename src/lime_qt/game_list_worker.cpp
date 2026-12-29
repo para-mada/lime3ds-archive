@@ -93,7 +93,8 @@ void GameListWorker::AddFstEntriesToGameList(const std::string& dir_path, unsign
                         return true;
                     }
                 }
-            } else if (UISettings::values.game_list_hide_no_icon || system_title) {
+            } else if (system_title || (UISettings::values.game_list_hide_no_icon &&
+                                        res != Loader::ResultStatus::ErrorEncrypted)) {
                 // Skip this invalid entry
                 return true;
             }
@@ -105,12 +106,13 @@ void GameListWorker::AddFstEntriesToGameList(const std::string& dir_path, unsign
             if (it != compatibility_list.end())
                 compatibility = it->second.first;
 
+            const bool is_encrypted = res == Loader::ResultStatus::ErrorEncrypted;
             emit EntryReady(
                 {
                     new GameListItemPath(QString::fromStdString(physical_name), smdh, program_id,
-                                         extdata_id, media_type),
+                                         extdata_id, media_type, is_encrypted),
                     new GameListItemCompat(compatibility),
-                    new GameListItemRegion(smdh),
+                    new GameListItemRegion(smdh, is_encrypted),
                     new GameListItem(
                         QString::fromStdString(Loader::GetFileTypeString(loader->GetFileType()))),
                     new GameListItemSize(FileUtil::GetSize(physical_name)),
