@@ -3,6 +3,7 @@
 // Refer to the license.txt file included.
 
 #include <clocale>
+#include <cstdlib>
 #include <iostream>
 #include <memory>
 #include <optional>
@@ -132,6 +133,12 @@ constexpr int default_mouse_timeout = 2500;
 
 const int GMainWindow::max_recent_files_item;
 
+[[noreturn]] static void ExitQtFrontend(int status) {
+    // Stop the logging worker before process exit tears down the C++ runtime's waiters.
+    Common::Log::Stop();
+    std::exit(status);
+}
+
 static QString PrettyProductName() {
 #ifdef _WIN32
     // After Windows 10 Version 2004, Microsoft decided to switch to a different notation: 20H2
@@ -216,7 +223,7 @@ GMainWindow::GMainWindow(Core::System& system_)
 
         if (args[i] == QStringLiteral("--help") || args[i] == QStringLiteral("-h")) {
             ShowCommandOutput("Help", fmt::format(Common::help_string, args[0].toStdString()));
-            exit(0);
+            ExitQtFrontend(0);
         }
 
         if (args[i] == QStringLiteral("--install") || args[i] == QStringLiteral("-i")) {
@@ -244,12 +251,11 @@ GMainWindow::GMainWindow(Core::System& system_)
 
                 std::string failure_string = "Failed to install CIA: " + failure_reason;
                 ShowCommandOutput("Failure", failure_string);
-                exit((int)result +
-                     2); // 2 is added here to avoid stepping on the toes of
-                         // exit codes 1 and 2 which have pre-established conventional meanings
+                // Keep exit codes 1 and 2 reserved for the launcher.
+                ExitQtFrontend(static_cast<int>(result) + 2);
             }
             ShowCommandOutput("Success", "Installed CIA successfully.");
-            exit(0);
+            ExitQtFrontend(0);
         }
 
         if (args[i] == QStringLiteral("--movie-play") || args[i] == QStringLiteral("-p")) {
@@ -292,7 +298,7 @@ GMainWindow::GMainWindow(Core::System& system_)
             const std::string version_string =
                 std::string("LimoMada3DS ") + Common::g_scm_branch + " " + Common::g_scm_desc;
             ShowCommandOutput("Version", version_string);
-            exit(0);
+            ExitQtFrontend(0);
         }
 
         // Launch game in windowed mode
@@ -3864,5 +3870,5 @@ void LaunchQtFrontend(int argc, char* argv[]) {
 
     int result = app.exec();
     detached_tasks.WaitForAllTasks();
-    exit(result);
+    ExitQtFrontend(result);
 }

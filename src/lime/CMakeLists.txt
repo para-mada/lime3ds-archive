@@ -50,12 +50,9 @@ if (ENABLE_QT AND USE_DISCORD_PRESENCE)
 endif()
 
 if(WIN32)
-    # compile as a win32 gui application instead of a console application
-    if(MSVC)
-        set_target_properties(lime PROPERTIES LINK_FLAGS_RELEASE "/SUBSYSTEM:WINDOWS")
-    elseif(MINGW)
-        set_target_properties(lime PROPERTIES LINK_FLAGS_RELEASE "-mwindows")
-    endif()
+    # Build every configuration as a GUI application so Windows does not open
+    # a console alongside LimoMada3DS (including RelWithDebInfo builds).
+    set_target_properties(lime PROPERTIES WIN32_EXECUTABLE TRUE)
 endif()
 
 if (LIME3DS_USE_PRECOMPILED_HEADERS)
