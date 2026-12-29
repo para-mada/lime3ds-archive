@@ -26,6 +26,11 @@ create_target_directory_groups(tests)
 target_link_libraries(tests PRIVATE lime_common lime_core video_core audio_core)
 target_link_libraries(tests PRIVATE ${PLATFORM_LIBRARIES} catch2 nihstro-headers Threads::Threads)
 
+if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_CXX_COMPILER_VERSION VERSION_GREATER_EQUAL 15)
+    # GCC 15 reports false positives from nihstro's packed instruction helpers.
+    target_compile_options(tests PRIVATE -Wno-error=maybe-uninitialized -Wno-error=uninitialized)
+endif()
+
 add_test(NAME tests COMMAND tests)
 
 if (LIME3DS_USE_PRECOMPILED_HEADERS)

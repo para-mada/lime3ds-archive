@@ -425,12 +425,16 @@ void MicroProfileStringArrayClear(MicroProfileStringArray* pArray)
 void MicroProfileStringArrayAddLiteral(MicroProfileStringArray* pArray, const char* pLiteral)
 {
     MP_ASSERT(pArray->nNumStrings < MICROPROFILE_TOOLTIP_MAX_STRINGS);
+    if(pArray->nNumStrings >= MICROPROFILE_TOOLTIP_MAX_STRINGS)
+        return;
     pArray->ppStrings[pArray->nNumStrings++] = pLiteral;
 }
 
 void MicroProfileStringArrayFormat(MicroProfileStringArray* pArray, const char* fmt, ...)
 {
     MP_ASSERT(pArray->nNumStrings < MICROPROFILE_TOOLTIP_MAX_STRINGS);
+    if(pArray->nNumStrings >= MICROPROFILE_TOOLTIP_MAX_STRINGS)
+        return;
     pArray->ppStrings[pArray->nNumStrings++] = pArray->pBufferPos;
     va_list args;
     va_start (args, fmt);

@@ -14,7 +14,7 @@ Recorder::Recorder(const InitialState& initial_state) : initial_state(initial_st
 
 void Recorder::Finish(const std::string& filename) {
     // Setup CiTrace header
-    CTHeader header;
+    CTHeader header{};
     std::memcpy(header.magic, CTHeader::ExpectedMagicWord(), 4);
     header.version = CTHeader::ExpectedVersion();
     header.header_size = sizeof(CTHeader);
