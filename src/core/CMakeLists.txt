@@ -508,6 +508,12 @@ if (ENABLE_SCRIPTING)
         rpc/packet.h
         rpc/rpc_server.cpp
         rpc/rpc_server.h
+        rpc/sm_pc_save.cpp
+        rpc/sm_pc_save.h
+        rpc/sm_party_revive.cpp
+        rpc/sm_party_revive.h
+        rpc/sm_scene.cpp
+        rpc/sm_scene.h
         rpc/server.cpp
         rpc/server.h
         rpc/udp_server.cpp

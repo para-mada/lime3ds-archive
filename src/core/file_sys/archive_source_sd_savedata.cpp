@@ -143,4 +143,8 @@ std::string ArchiveSource_SDSaveData::GetSaveDataPathFor(const std::string& moun
     return GetSaveDataPath(GetSaveDataContainerPath(mount_point), program_id);
 }
 
+std::string ArchiveSource_SDSaveData::GetLocalSaveDataPath(u64 program_id) const {
+    return IsUsingArtic() ? std::string{} : GetSaveDataPath(mount_point, program_id);
+}
+
 } // namespace FileSys

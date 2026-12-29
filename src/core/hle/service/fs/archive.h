@@ -89,6 +89,9 @@ class ArchiveManager {
 public:
     explicit ArchiveManager(Core::System& system);
 
+    // Only the local SD save has a host file that can be replaced atomically.
+    std::string GetLocalSaveDataPath(u64 program_id) const;
+
     /**
      * Opens an archive
      * @param id_code IdCode of the archive to open

@@ -344,6 +344,10 @@ ResultVal<std::tuple<bool, bool, u64>> ArchiveManager::GetSaveDataSecureValue(
     return archive->GetSaveDataSecureValue(secure_value_slot);
 }
 
+std::string ArchiveManager::GetLocalSaveDataPath(u64 program_id) const {
+    return sd_savedata_source ? sd_savedata_source->GetLocalSaveDataPath(program_id) : std::string{};
+}
+
 void ArchiveManager::RegisterArchiveTypes() {
     // TODO(Subv): Add the other archive types (see here for the known types:
     // http://3dbrew.org/wiki/FS:OpenArchive#Archive_idcodes).

@@ -34,6 +34,7 @@ public:
                                                const Path& path) const;
 
     static std::string GetSaveDataPathFor(const std::string& mount_point, u64 program_id);
+    std::string GetLocalSaveDataPath(u64 program_id) const;
 
     void RegisterArtic(std::shared_ptr<Network::ArticBase::Client>& client) {
         artic_client = client;
