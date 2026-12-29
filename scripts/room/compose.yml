@@ -1,0 +1,46 @@
+services:
+  room:
+    build: .
+    image: limomada-room:1.0.1
+    container_name: limomada-room
+    restart: unless-stopped
+    stdin_open: true
+    ports:
+      - "24872:24872/udp"
+    volumes:
+      - ./data:/data
+    tmpfs:
+      - /tmp:size=32m
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 512m
+    pids_limit: 128
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    command:
+      - --room-name
+      - "Masters - LimoMada3DS"
+      - --room-description
+      - "Sala de Masters para LimoMada3DS; conexion directa a masters.paramada.net:24872"
+      - --port
+      - "24872"
+      - --max_members
+      - "16"
+      - --preferred-game
+      - "Pokemon Sun / Moon"
+      - --ban-list-file
+      - /data/ban-list.txt
+      - --log-file
+      - /data/room.log
+    healthcheck:
+      test: ["CMD-SHELL", "grep -q ':6128 ' /proc/net/udp"]
+      interval: 15s
+      timeout: 5s
+      retries: 4
+      start_period: 15s
